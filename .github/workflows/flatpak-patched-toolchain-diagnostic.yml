@@ -1,0 +1,175 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+
+name: Patched distribution Flatpak qualification
+on:
+  push:
+    branches:
+      - diagnostics/flatpak-sdk-20261208
+    paths:
+      - .github/workflows/flatpak-patched-toolchain-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ${{ matrix.variant.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [devel, production]
+        variant:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    container:
+      image: registry.opensuse.org/opensuse/tumbleweed:latest
+      options: --privileged
+    steps:
+      - name: Install current signed distribution packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          zypper --non-interactive refresh
+          zypper --non-interactive dup
+          zypper --non-interactive install --no-recommends flatpak flatpak-builder ostree xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 ca-certificates tar gzip
+          rpm -q flatpak flatpak-builder ostree libostree bubblewrap
+          flatpak --version
+          flatpak-builder --version
+          ostree --version
+          for command in flatpak flatpak-builder ostree xvfb-run Xvfb python3; do command -v "$command"; done
+          at_least() {
+            test "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$1"
+          }
+          at_least 1.18.6 "$(flatpak --version | awk '{print $NF}')"
+          at_least 1.4.12 "$(flatpak-builder --version | sed 's/^flatpak-builder[- ]//')"
+          at_least 2026.7 "$(ostree --version | awk '/Version:/ {gsub(/[^0-9.]/,"",$2); print $2; exit}')"
+          df -h .
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 0bcd5eb550a6f518473a270a5443ee82aea2a71f
+          persist-credentials: false
+      - name: Verify source and resolve version
+        id: version
+        shell: bash
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          test "$(git rev-parse HEAD)" = "0bcd5eb550a6f518473a270a5443ee82aea2a71f"
+          version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n1)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - name: Install current GNOME SDK on fresh writable filesystem
+        shell: bash
+        run: |
+          set -eu
+          work=$(mktemp -d /tmp/broadcaster-flatpak-XXXXXXXX)
+          export FLATPAK_SYSTEM_DIR="$work/installation"
+          mkdir -p "$FLATPAK_SYSTEM_DIR"
+          printf 'FLATPAK_SYSTEM_DIR=%s\n' "$FLATPAK_SYSTEM_DIR" >> "$GITHUB_ENV"
+          flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --system --noninteractive -y flathub org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak update --system --noninteractive -y org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak --system list --columns=ref,active,installation
+      - name: Build development Flatpak
+        if: matrix.profile == 'devel'
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
+        with:
+          bundle: broadcaster.flatpak
+          manifest-path: build-aux/io.github.Certain1989.Broadcaster.Devel.json
+          run-tests: true
+          arch: ${{ matrix.variant.arch }}
+          verbose: true
+          cache: false
+          upload-artifact: true
+          artifact-name: patched-devel-${{ matrix.variant.arch }}
+      - name: Probe packaged mpv 0.42 HTTP playback and forwarded headers
+        if: matrix.profile == 'devel'
+        run: |
+          set -eu
+          test -x flatpak_app/files/bin/mpv
+          wrapper=$(mktemp)
+          trap 'rm -f "$wrapper"' EXIT
+          cat > "$wrapper" <<'SH'
+          #!/bin/sh
+          exec flatpak build --share=network flatpak_app mpv "$@"
+          SH
+          chmod +x "$wrapper"
+          python3 -m unittest discover -s tests/player -p 'test_mpv_*.py'
+          python3 tests/player/mpv_http_probe.py --mpv "$wrapper" --expect-version 0.42 --require-hls
+          python3 tests/player/mpv_tls_probe.py --mpv "$wrapper" --expect-version 0.42
+          python3 tests/player/mpv_luajit_probe.py --build-root flatpak_app --expect-version 0.42
+      - name: Verify exported development desktop metadata and icon
+        if: matrix.profile == 'devel'
+        run: |
+          app=io.github.Certain1989.Broadcaster.Devel
+          root=flatpak_app/files/share
+          test -f "$root/applications/$app.desktop"
+          test -f "$root/metainfo/$app.metainfo.xml"
+          test -f "$root/icons/hicolor/128x128/apps/$app.png"
+          # Flatpak renamed the launcher. About uses a resource-only alias
+          # instead of requesting the now-missing base-name launcher file.
+          test ! -e "$root/icons/hicolor/128x128/apps/io.github.Certain1989.Broadcaster.png"
+          test ! -e "$root/icons/hicolor/128x128/apps/io.github.Certain1989.Broadcaster-about.png"
+          # Desktop still uses the exported .Devel icon name.
+          grep -Fx "Icon=$app" "$root/applications/$app.desktop"
+          test -f "$root/icons/hicolor/symbolic/apps/$app-symbolic.svg"
+          test ! -e "$root/icons/hicolor/128x128/apps/$app.Devel.png"
+      - name: Build production Flatpak
+        if: matrix.profile == 'production'
+        uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
+        with:
+          manifest-path: build-aux/io.github.Certain1989.Broadcaster.json
+          bundle: broadcaster-${{ steps.version.outputs.version }}-${{ matrix.variant.arch }}.flatpak
+          arch: ${{ matrix.variant.arch }}
+          run-tests: true
+          verbose: true
+          cache: false
+          upload-artifact: false
+      - name: Verify exported production identity, assets and bundle integrity
+        if: matrix.profile == 'production'
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=io.github.Certain1989.Broadcaster
+          arch=${{ matrix.variant.arch }}
+          bundle="broadcaster-${{ steps.version.outputs.version }}-$arch.flatpak"
+          root=flatpak_app/files
+          share="$root/share"
+          test -s "$bundle"
+          test -x "$root/bin/broadcaster"
+          test -f "$root/share/broadcaster/broadcaster-mpv-input.conf"
+          test -f "$root/share/broadcaster/broadcaster-mpv-remote.lua"
+          test -f "$share/glib-2.0/schemas/$app.gschema.xml"
+          SCHEMA_DIR="$share/glib-2.0/schemas" bash tests/first-launch-fullscreen.sh
+          test -f "$share/icons/hicolor/128x128/apps/$app.png"
+          test -f "$share/icons/hicolor/symbolic/apps/$app-symbolic.svg"
+          test -f "$share/applications/$app.desktop"
+          test -f "$share/metainfo/$app.metainfo.xml"
+          grep -Fx "Icon=$app" "$share/applications/$app.desktop"
+          grep -F "<id>$app</id>" "$share/metainfo/$app.metainfo.xml"
+          grep -Fx "name=$app" flatpak_app/metadata
+          if find "$share/applications" "$share/metainfo" "$share/icons/hicolor" -name '*Devel*' | grep -q .; then
+            echo 'Unexpected development identity in release export' >&2
+            exit 1
+          fi
+          ostree --repo=imported-bundle-repo init --mode=archive-z2
+          flatpak build-import-bundle imported-bundle-repo "$bundle"
+          ostree --repo=imported-bundle-repo refs | grep -Fx "app/$app/$arch/master"
+          sha256sum "$bundle"
+      - name: Upload verified production diagnostic bundle
+        if: matrix.profile == 'production'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: patched-production-${{ matrix.variant.arch }}
+          path: broadcaster-${{ steps.version.outputs.version }}-${{ matrix.variant.arch }}.flatpak
+          if-no-files-found: error
+          retention-days: 14
+      - name: Inventory packaged playback and SDK libraries
+        shell: bash
+        run: |
+          set -eu
+          flatpak build flatpak_app mpv --version
+          flatpak build flatpak_app sh -c 'for p in gtk4 libadwaita-1 openssl libavformat libavcodec; do printf "%s: " "$p"; pkg-config --modversion "$p" || echo "not exposed by pkg-config"; done'
+          df -h .
