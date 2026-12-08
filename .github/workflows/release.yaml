@@ -193,6 +193,13 @@ jobs:
           flatpak build-import-bundle imported-bundle-repo "$bundle"
           ostree --repo=imported-bundle-repo refs | grep -Fx "app/$app/$arch/master"
           sha256sum "$bundle"
+      - name: Record actual SDK and packaged native library versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          flatpak --system list --columns=ref,active,installation
+          flatpak build flatpak_app mpv --version
+          flatpak build flatpak_app sh -c 'for p in gtk4 libadwaita openssl libavformat libavcodec; do printf "%s: " "$p"; pkg-config --modversion "$p"; done'
       - name: Upload verified release candidate for this architecture
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

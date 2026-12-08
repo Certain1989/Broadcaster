@@ -6,7 +6,7 @@
 project(
   'broadcaster',
   'rust',
-  version: '0.3.5',
+  version: '0.3.6',
   meson_version: '>= 0.61.0',
 )
 
