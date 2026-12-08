@@ -1,0 +1,62 @@
+name: Distribution Flatpak toolchain diagnostic
+on:
+  push:
+    branches:
+      - diagnostics/flatpak-sdk-20261208
+    paths:
+      - .github/workflows/flatpak-distribution-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  distribution-sdk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container:
+      image: registry.fedoraproject.org/fedora:45
+      options: --privileged
+    steps:
+      - name: Install current signed Fedora packages
+        shell: bash
+        run: |
+          set -eu
+          dnf -y --refresh install flatpak flatpak-builder ostree xorg-x11-server-Xvfb xorg-x11-xauth dbus-daemon ccache git
+          rpm -q flatpak flatpak-builder ostree
+          flatpak --version
+          flatpak-builder --version
+          ostree --version
+          version=$(flatpak --version | awk '{print $NF}')
+          test "$(printf '%s\n' 1.18.6 "$version" | sort -V | head -n1)" = 1.18.6
+          df -h /
+      - name: Install current official GNOME SDK and build minimal package
+        shell: bash
+        run: |
+          set -eu
+          work=$(mktemp -d /tmp/broadcaster-sdk-diagnostic-XXXXXXXX)
+          trap 'rm -rf -- "$work"' EXIT
+          flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --system --noninteractive -y flathub org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak update --system --noninteractive -y org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak --system list --columns=ref,active,installation
+          cat > "$work/manifest.json" <<'JSON'
+          {
+            "app-id": "io.github.Certain1989.BuilderDiagnostic",
+            "runtime": "org.gnome.Platform",
+            "runtime-version": "51",
+            "sdk": "org.gnome.Sdk",
+            "command": "diagnostic",
+            "modules": [{
+              "name": "diagnostic",
+              "buildsystem": "simple",
+              "build-commands": [
+                "install -d /app/bin",
+                "printf '#!/bin/sh\\necho builder-smoke-ok\\n' > /app/bin/diagnostic",
+                "chmod 755 /app/bin/diagnostic"
+              ]
+            }]
+          }
+          JSON
+          xvfb-run --auto-servernum flatpak-builder --repo="$work/repo" --disable-rofiles-fuse --install-deps-from=flathub --force-clean --arch=x86_64 --state-dir="$work/state" "$work/build" "$work/manifest.json"
+          flatpak build "$work/build" /app/bin/diagnostic | grep -Fx builder-smoke-ok
+          flatpak build-bundle "$work/repo" "$work/diagnostic.flatpak" io.github.Certain1989.BuilderDiagnostic master
+          test -s "$work/diagnostic.flatpak"
+          sha256sum "$work/diagnostic.flatpak"
