@@ -1,0 +1,95 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+
+name: Fresh SDK Broadcaster x86-64 packaging diagnostic
+on:
+  push:
+    branches:
+      - diagnostics/flatpak-sdk-20261208
+    paths:
+      - .github/workflows/flatpak-fresh-package-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:c9ef2bd7f2458a5c9066ad991017f3b7545f8ba6cffdac262f0785f952ff682f
+      options: --privileged
+      volumes:
+        - /usr/local/lib/android:/unused-runner-android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: 1c8cbc1ec591b8a71ba58743fe20bcf3558d8fbe
+          persist-credentials: false
+      - name: Verify exact candidate checkout and reclaim unused Android SDK
+        shell: bash
+        run: |
+          set -eu
+          test "$(git rev-parse HEAD)" = "1c8cbc1ec591b8a71ba58743fe20bcf3558d8fbe"
+          df -h .
+          rm -rf /unused-runner-android/*
+          df -h .
+      - name: Fresh writable SDK installation
+        shell: bash
+        run: |
+          set -eu
+          work=$(mktemp -d /tmp/broadcaster-sdk-diagnostic-XXXXXXXX)
+          export FLATPAK_SYSTEM_DIR="$work/installation"
+          mkdir -p "$FLATPAK_SYSTEM_DIR"
+          printf 'FLATPAK_SYSTEM_DIR=%s\n' "$FLATPAK_SYSTEM_DIR" >> "$GITHUB_ENV"
+          flatpak --version
+          flatpak-builder --version
+          ostree --version
+          flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --system --noninteractive -y flathub org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak update --system --noninteractive -y org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak --system list --columns=ref,active,installation
+          df -h .
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
+        with:
+          bundle: broadcaster.flatpak
+          manifest-path: build-aux/io.github.Certain1989.Broadcaster.Devel.json
+          run-tests: true
+          arch: x86_64
+          verbose: true
+          cache: false
+          upload-artifact: true
+          artifact-name: broadcaster-x86_64-fresh-sdk-diagnostic
+      - name: Probe packaged mpv 0.42 HTTP playback and forwarded headers
+        run: |
+          set -eu
+          test -x flatpak_app/files/bin/mpv
+          wrapper=$(mktemp)
+          trap 'rm -f "$wrapper"' EXIT
+          cat > "$wrapper" <<'SH'
+          #!/bin/sh
+          exec flatpak build --share=network flatpak_app mpv "$@"
+          SH
+          chmod +x "$wrapper"
+          python3 -m unittest discover -s tests/player -p 'test_mpv_*.py'
+          python3 tests/player/mpv_http_probe.py --mpv "$wrapper" --expect-version 0.42 --require-hls
+          python3 tests/player/mpv_tls_probe.py --mpv "$wrapper" --expect-version 0.42
+          python3 tests/player/mpv_luajit_probe.py --build-root flatpak_app --expect-version 0.42
+      - name: Verify exported development desktop metadata and icon
+        run: |
+          app=io.github.Certain1989.Broadcaster.Devel
+          root=flatpak_app/files/share
+          test -f "$root/applications/$app.desktop"
+          test -f "$root/metainfo/$app.metainfo.xml"
+          test -f "$root/icons/hicolor/128x128/apps/$app.png"
+          # Flatpak renamed the launcher. About uses a resource-only alias
+          # instead of requesting the now-missing base-name launcher file.
+          test ! -e "$root/icons/hicolor/128x128/apps/io.github.Certain1989.Broadcaster.png"
+          test ! -e "$root/icons/hicolor/128x128/apps/io.github.Certain1989.Broadcaster-about.png"
+          # Desktop still uses the exported .Devel icon name.
+          grep -Fx "Icon=$app" "$root/applications/$app.desktop"
+          test -f "$root/icons/hicolor/symbolic/apps/$app-symbolic.svg"
+          test ! -e "$root/icons/hicolor/128x128/apps/$app.Devel.png"
+      - name: Report Flatpak CI disk usage
+        if: always()
+        run: |
+          df -h .
+          du -sh repo flatpak_app .flatpak-builder 2>/dev/null || true
