@@ -33,13 +33,14 @@ jobs:
           set -euo pipefail
           zypper --non-interactive refresh
           zypper --non-interactive dup
-          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 ca-certificates tar gzip
+          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 dbus-1-daemon ca-certificates tar gzip
           rpm -q flatpak flatpak-builder libostree libostree-1-1 bubblewrap
           rpm -qf "$(command -v ostree)"
           flatpak --version
           flatpak-builder --version
           ostree --version
-          for command in flatpak flatpak-builder ostree xvfb-run Xvfb python3; do command -v "$command"; done
+          for command in flatpak flatpak-builder ostree xvfb-run Xvfb python3 dbus-daemon dbus-run-session; do command -v "$command"; done
+          dbus-run-session -- true
           at_least() {
             test "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$1"
           }
