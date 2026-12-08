@@ -175,6 +175,27 @@ mod security_tests {
     }
 
     #[test]
+    fn bounded_json_rejects_malformed_and_excessive_depth() {
+        let mut body = Vec::new();
+        append_bounded(
+            &mut body,
+            br#"{"das_erste":{"name":"Das Erste","streamUrl":"https://example.invalid/live"}}"#,
+            MAX_CHANNEL_LIST_BYTES,
+        )
+        .unwrap();
+        let channels: ChannelInfoList = serde_json::from_slice(&body).unwrap();
+        assert_eq!(channels.len(), 1);
+        body.pop();
+        assert!(serde_json::from_slice::<ChannelInfoList>(&body).is_err());
+
+        let nested = format!("{}0{}", "[".repeat(160), "]".repeat(160));
+        let mut body = Vec::new();
+        append_bounded(&mut body, nested.as_bytes(), MAX_CHANNEL_LIST_BYTES).unwrap();
+        let error = serde_json::from_slice::<serde_json::Value>(&body).unwrap_err();
+        assert!(error.to_string().contains("recursion limit exceeded"));
+    }
+
+    #[test]
     fn upstream_size_limit_applies_even_without_content_length() {
         let mut body = Vec::new();
         append_bounded(&mut body, b"123", 4).unwrap();

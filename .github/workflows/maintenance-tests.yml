@@ -19,6 +19,19 @@ jobs:
         run: |
           python3 -m compileall -q tools/maintenance
           python3 -m unittest discover -s tools/maintenance -p 'test_*.py' -v
+      - name: Check shared Flatpak preparation shell syntax
+        run: bash -n build-aux/prepare-flatpak-ci.sh
+      - name: Require CI and release Flatpak bootstrap parity
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          def bootstrap(path):
+              job = Path(path).read_text().split('\n  flatpak:\n', 1)[1]
+              image = job.split('      image: ', 1)[1].splitlines()[0]
+              step = job.split('      - name: Update signed distribution packages and install build tools\n', 1)[1].split('      - uses: actions/checkout@', 1)[0]
+              return image, step
+          assert bootstrap('.github/workflows/ci.yaml') == bootstrap('.github/workflows/release.yaml'), 'Flatpak bootstrap drift'
+          PY
       - name: Validate Flatpak manifest and checker metadata
         run: |
           python3 - <<'PY'

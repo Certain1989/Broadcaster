@@ -122,11 +122,12 @@ jobs:
     name: Production Flatpak (${{ matrix.variant.arch }})
     needs: [source-check, reuse]
     runs-on: ${{ matrix.variant.runner }}
+    timeout-minutes: 45
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      # Pin the tested multi-arch bootstrap; signed distro updates below keep
+      # the installed toolchain current without a custom builder image.
+      image: registry.opensuse.org/opensuse/tumbleweed:latest@sha256:d3adefa5453c613c7201d19e1e9c68cb5e367820a66ddd101d57cb1610aac54f
       options: --privileged
-      volumes:
-        - /usr/local/lib/android:/unused-runner-android
     strategy:
       fail-fast: false
       matrix:
@@ -136,13 +137,21 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Reclaim unused Android SDK on x86-64 runner
-        if: matrix.variant.arch == 'x86_64'
+      - name: Update signed distribution packages and install build tools
+        shell: bash
         run: |
-          df -h .
-          rm -rf /unused-runner-android/*
-          df -h .
+          set -euo pipefail
+          zypper --non-interactive refresh
+          zypper --non-interactive dup
+          # Resolve the full toolchain in one transaction (BusyBox providers
+          # selected by a smaller install can conflict with xvfb-run).
+          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 dbus-1-daemon glycin-loaders ca-certificates tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare and verify Flatpak build environment
+        shell: bash
+        run: bash build-aux/prepare-flatpak-ci.sh production
       - name: Build production Flatpak bundle with packaged tests
         uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
@@ -151,6 +160,8 @@ jobs:
           arch: ${{ matrix.variant.arch }}
           run-tests: true
           verbose: true
+          # Fresh installation on both architectures; no stale builder state.
+          cache: false
           upload-artifact: false
       - name: Verify exported production identity, assets and bundle integrity
         shell: bash

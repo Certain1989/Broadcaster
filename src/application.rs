@@ -12,7 +12,6 @@ use std::{
 use adw::{gio, glib, prelude::*, subclass::prelude::*};
 use eyre::WrapErr;
 use gettextrs::gettext;
-use smart_default::SmartDefault;
 
 use crate::{
     config::{APP_ID, PROFILE, VERSION},
@@ -47,9 +46,8 @@ mod imp {
 
     use super::*;
 
-    #[derive(Debug, SmartDefault)]
+    #[derive(Debug)]
     pub struct TvApplication {
-        #[default(Arc::new(Zapp::new().expect("failed to initialize Zapp client")))]
         pub(super) zapp: Arc<Zapp>,
         pub(super) live_channels: AsyncResource<LiveChannels>,
         pub(super) window: RefCell<Option<glib::WeakRef<TvWindow>>>,
@@ -59,6 +57,21 @@ mod imp {
         pub(super) focus_navigation_fail_managed_playback: Cell<bool>,
         #[cfg(test)]
         pub(super) focus_navigation_managed_playback_attempts: Cell<u32>,
+    }
+
+    impl Default for TvApplication {
+        fn default() -> Self {
+            Self {
+                zapp: Arc::new(Zapp::new().expect("failed to initialize Zapp client")),
+                live_channels: Default::default(),
+                window: Default::default(),
+                playback_requests: Default::default(),
+                #[cfg(test)]
+                focus_navigation_fail_managed_playback: Default::default(),
+                #[cfg(test)]
+                focus_navigation_managed_playback_attempts: Default::default(),
+            }
+        }
     }
 
     #[glib::object_subclass]
