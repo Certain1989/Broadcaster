@@ -29,24 +29,26 @@ jobs:
           - arch: aarch64
             runner: ubuntu-24.04-arm
     steps:
-      - name: Update signed distribution packages and install checkout tools
+      - name: Update signed distribution packages and install build tools
         shell: bash
         run: |
           set -euo pipefail
           zypper --non-interactive refresh
           zypper --non-interactive dup
-          zypper --non-interactive install --no-recommends git ca-certificates tar gzip
+          # Resolve the full toolchain in one transaction (BusyBox providers
+          # selected by a smaller install can conflict with xvfb-run).
+          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 dbus-1-daemon glycin-loaders ca-certificates tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          ref: f6f41b6133eb8440139425301603ff22e7140977
+          ref: 64a4dbfb069892fc1b4610e47b79e69c02bf8876
       - name: Verify exact candidate and release version
         id: version
         shell: bash
         run: |
           set -euo pipefail
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
-          test "$(git rev-parse HEAD)" = "f6f41b6133eb8440139425301603ff22e7140977"
+          test "$(git rev-parse HEAD)" = "64a4dbfb069892fc1b4610e47b79e69c02bf8876"
           version=$(sed -n 's/^version = "\([^"]*\)"$/\1/p' Cargo.toml | head -n 1)
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           grep -Fx "  version: '$version'," meson.build
