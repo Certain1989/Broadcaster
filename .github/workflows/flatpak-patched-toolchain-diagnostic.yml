@@ -33,8 +33,9 @@ jobs:
           set -euo pipefail
           zypper --non-interactive refresh
           zypper --non-interactive dup
-          zypper --non-interactive install --no-recommends flatpak flatpak-builder ostree xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 ca-certificates tar gzip
-          rpm -q flatpak flatpak-builder ostree libostree bubblewrap
+          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 ca-certificates tar gzip
+          rpm -q flatpak flatpak-builder libostree libostree-1-1 bubblewrap
+          rpm -qf "$(command -v ostree)"
           flatpak --version
           flatpak-builder --version
           ostree --version
