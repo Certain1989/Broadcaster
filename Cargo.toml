@@ -31,7 +31,6 @@ flate2 = "=1.1.11"
 uuid = { version = "1.28.0", features = ["v4"] }
 # Full default Unicode case folding for XMLTV name suggestions (including ß -> ss).
 unicode-casefold = "=0.2.0"
-smart-default = "0.7.1"
 time = { version = "0.3.37", features = ["parsing", "serde"] }
 tokio = { version = "1.43.0", features = ["fs", "time", "rt-multi-thread", "macros", "sync", "net", "io-util"] }
 tracing = "0.1.41"

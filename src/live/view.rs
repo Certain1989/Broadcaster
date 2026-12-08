@@ -8,7 +8,6 @@ use std::cell::{Cell, OnceCell};
 use adw::{gio, glib, gtk, prelude::*, subclass::prelude::*};
 use futures_util::StreamExt;
 use gettextrs::gettext;
-use smart_default::SmartDefault;
 
 use crate::{
     application::TvApplication,
@@ -25,7 +24,7 @@ const MAX_PARALLEL_REQUESTS: usize = 6;
 mod imp {
     use super::*;
 
-    #[derive(Debug, SmartDefault, gtk::CompositeTemplate)]
+    #[derive(Debug, Default, gtk::CompositeTemplate)]
     #[template(file = "src/live/view.blp")]
     pub struct TvLiveView {
         #[template_child]

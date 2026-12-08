@@ -12,7 +12,6 @@ thread_local! {
 
 use adw::{gdk, gio, glib, gtk, prelude::*, subclass::prelude::*};
 use indexmap::IndexMap;
-use smart_default::SmartDefault;
 
 use crate::{
     application::TvApplication,
@@ -236,7 +235,7 @@ mod imp {
 
     use super::*;
 
-    #[derive(Debug, SmartDefault, gtk::CompositeTemplate)]
+    #[derive(Debug, gtk::CompositeTemplate)]
     #[template(file = "src/preferences/live/selector.blp")]
     pub struct TvLiveChannelSelector {
         #[template_child]
@@ -246,15 +245,28 @@ mod imp {
         #[template_child]
         pub(super) hidden_channel_rows: TemplateChild<gtk::ListBox>,
 
-        #[default(gio::ListStore::new::<TvLiveChannelSelectorRow>())]
         pub(super) visible_channels: gio::ListStore,
-        #[default(gio::ListStore::new::<TvLiveChannelSelectorRow>())]
         pub(super) hidden_channels: gio::ListStore,
         pub(super) channel_rows: RefCell<IndexMap<ChannelId, TvLiveChannelSelectorRow>>,
 
         pub(super) settings: TvSettings,
         // Initial model population is not an intentional settings change.
         pub(super) loading: Cell<bool>,
+    }
+
+    impl Default for TvLiveChannelSelector {
+        fn default() -> Self {
+            Self {
+                visible_channel_rows: Default::default(),
+                sort_button: Default::default(),
+                hidden_channel_rows: Default::default(),
+                visible_channels: gio::ListStore::new::<TvLiveChannelSelectorRow>(),
+                hidden_channels: gio::ListStore::new::<TvLiveChannelSelectorRow>(),
+                channel_rows: Default::default(),
+                settings: Default::default(),
+                loading: Default::default(),
+            }
+        }
     }
 
     impl TvLiveChannelSelector {
