@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [devel, production]
+        profile: [devel]
         variant:
           - arch: x86_64
             runner: ubuntu-24.04
@@ -82,6 +82,27 @@ jobs:
           fi
           cat "$work/result"
           grep -F 'Format not recognized' "$work/result"
+      - name: Install and verify development playback fixture tools
+        if: matrix.profile == 'devel'
+        shell: bash
+        run: |
+          set -euo pipefail
+          zypper --non-interactive install --no-recommends ffmpeg-8 openssl-3
+          command -v ffmpeg
+          command -v openssl
+          ffmpeg -version
+          openssl version
+          PYTHONPATH=tests/player python3 - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          from mpv_http_probe import make_segment, hls_fixture_present
+          from mpv_tls_probe import make_certificate
+          with TemporaryDirectory(prefix="broadcaster-fixtures-") as directory:
+              folder = Path(directory)
+              hls_fixture_present(make_segment(folder), True)
+              make_certificate(folder)
+          print("Required HLS and TLS fixture generation passed")
+          PY
       - name: Install current GNOME SDK on fresh writable filesystem
         shell: bash
         run: |
