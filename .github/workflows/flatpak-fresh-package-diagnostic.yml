@@ -28,6 +28,8 @@ jobs:
         shell: bash
         run: |
           set -eu
+          # Checkout trusts this exact workspace only in its temporary HOME.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
           test "$(git rev-parse HEAD)" = "1c8cbc1ec591b8a71ba58743fe20bcf3558d8fbe"
           df -h .
           rm -rf /unused-runner-android/*
