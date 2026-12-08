@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: CC0-1.0
 
 # Shared Flatpak CI/release preparation, executed in the pinned openSUSE
-# Tumbleweed container after signed OS updates and source checkout.
+# Tumbleweed container after signed OS updates, one package transaction and source checkout.
 set -euo pipefail
 case "${1:-}" in
   devel|production) profile="$1" ;;
@@ -15,7 +15,6 @@ cd "$GITHUB_WORKSPACE"
 git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
 # Fail before compiling if tool versions or executable prerequisites regress.
-zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 dbus-1-daemon glycin-loaders ca-certificates tar gzip
 rpm -q flatpak flatpak-builder libostree libostree-1-1 bubblewrap glycin-loaders libglycin-2-0 libgdk_pixbuf-2_0-0
 rpm -qf "$(command -v ostree)"
 flatpak --version

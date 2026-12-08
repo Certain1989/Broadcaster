@@ -1072,13 +1072,15 @@ jobs:
       fail-fast: false
     runs-on: ${{ matrix.variant.runner }}
     steps:
-      - name: Update signed distribution packages and install checkout tools
+      - name: Update signed distribution packages and install build tools
         shell: bash
         run: |
           set -euo pipefail
           zypper --non-interactive refresh
           zypper --non-interactive dup
-          zypper --non-interactive install --no-recommends git ca-certificates tar gzip
+          # Resolve the full toolchain in one transaction (BusyBox providers
+          # selected by a smaller install can conflict with xvfb-run).
+          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 dbus-1-daemon glycin-loaders ca-certificates tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
