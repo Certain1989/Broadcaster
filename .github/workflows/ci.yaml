@@ -1056,13 +1056,12 @@ jobs:
 
   flatpak:
     name: "Flatpak"
+    timeout-minutes: 45
     container:
-      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+      # Pin the tested multi-arch bootstrap; signed distro updates below keep
+      # the installed toolchain current without a custom builder image.
+      image: registry.opensuse.org/opensuse/tumbleweed:latest@sha256:d3adefa5453c613c7201d19e1e9c68cb5e367820a66ddd101d57cb1610aac54f
       options: --privileged
-      # Expose only a disposable, unused host SDK for cleanup inside the
-      # job container. GitHub-hosted runners install this SDK by default.
-      volumes:
-        - /usr/local/lib/android:/unused-runner-android
     strategy:
       matrix:
         variant:
@@ -1073,36 +1072,19 @@ jobs:
       fail-fast: false
     runs-on: ${{ matrix.variant.runner }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - name: Reclaim unused Android SDK on x86-64 runner
-        if: matrix.variant.arch == 'x86_64'
-        run: |
-          echo 'Disk before cleanup:'
-          df -h .
-          du -sh /unused-runner-android 2>/dev/null || true
-          # The Android SDK is unrelated to GTK/Rust/Flatpak builds.
-          rm -rf /unused-runner-android/*
-          echo 'Disk after cleanup:'
-          df -h .
-      # Updating SDK files inherited from the image can fail with EXDEV on
-      # x86-64 hosted runners. Install current runtimes in a fresh writable
-      # system installation instead; leave the working AArch64 path alone.
-      - name: Prepare fresh writable Flatpak SDK on x86-64
-        if: matrix.variant.arch == 'x86_64'
+      - name: Update signed distribution packages and install checkout tools
         shell: bash
         run: |
-          set -eu
-          work=$(mktemp -d /tmp/broadcaster-flatpak-XXXXXXXX)
-          export FLATPAK_SYSTEM_DIR="$work/installation"
-          mkdir -p "$FLATPAK_SYSTEM_DIR"
-          printf 'FLATPAK_SYSTEM_DIR=%s\n' "$FLATPAK_SYSTEM_DIR" >> "$GITHUB_ENV"
-          flatpak --version
-          flatpak-builder --version
-          ostree --version
-          flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
-          flatpak install --system --noninteractive -y flathub org.gnome.Sdk//51 org.gnome.Platform//51
-          flatpak update --system --noninteractive -y org.gnome.Sdk//51 org.gnome.Platform//51
-          flatpak --system list --columns=ref,active,installation
+          set -euo pipefail
+          zypper --non-interactive refresh
+          zypper --non-interactive dup
+          zypper --non-interactive install --no-recommends git ca-certificates tar gzip
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare and verify Flatpak build environment
+        shell: bash
+        run: bash build-aux/prepare-flatpak-ci.sh devel
       - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
         with:
           bundle: broadcaster.flatpak
@@ -1110,8 +1092,8 @@ jobs:
           run-tests: true
           arch: ${{ matrix.variant.arch }}
           verbose: true
-          # The verified x86-64 recovery used a cold builder cache.
-          cache: ${{ matrix.variant.arch != 'x86_64' }}
+          # Fresh installation on both architectures; no stale builder state.
+          cache: false
           # Checkpoint PR and manually dispatched builds remain downloadable;
           # main push builds do not duplicate already published release bundles.
           upload-artifact: ${{ github.event_name != 'push' }}

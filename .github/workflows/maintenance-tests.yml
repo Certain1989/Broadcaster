@@ -19,6 +19,8 @@ jobs:
         run: |
           python3 -m compileall -q tools/maintenance
           python3 -m unittest discover -s tools/maintenance -p 'test_*.py' -v
+      - name: Check shared Flatpak preparation shell syntax
+        run: bash -n build-aux/prepare-flatpak-ci.sh
       - name: Validate Flatpak manifest and checker metadata
         run: |
           python3 - <<'PY'
