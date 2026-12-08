@@ -1,0 +1,76 @@
+name: Flatpak SDK installation diagnostic
+on:
+  push:
+    branches:
+      - diagnostics/flatpak-sdk-20261208
+    paths:
+      - .github/workflows/flatpak-sdk-diagnostic.yml
+permissions:
+  contents: read
+jobs:
+  sdk-diagnostic:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-51@sha256:c9ef2bd7f2458a5c9066ad991017f3b7545f8ba6cffdac262f0785f952ff682f
+      options: --privileged
+    steps:
+      - name: Record environment without restoring any cache
+        shell: bash
+        run: |
+          set -eu
+          flatpak --version
+          flatpak-builder --version
+          ostree --version
+          flatpak --system remotes --show-details
+          flatpak --system list --columns=ref,active,installation
+          df -h / /var/lib/flatpak /tmp
+          stat -c '%d %n' /var/lib/flatpak /tmp
+          grep -E ' / | /var/lib/flatpak | /tmp ' /proc/self/mountinfo | cut -c1-500 || true
+      - name: Update inherited SDK without build cache
+        id: inherited
+        continue-on-error: true
+        shell: bash
+        run: |
+          set -eu
+          flatpak update --system --noninteractive -y org.gnome.Sdk//51 org.gnome.Platform//51
+      - name: Fresh writable system installation and minimal builder test
+        id: fresh
+        shell: bash
+        run: |
+          set -eu
+          work=$(mktemp -d /tmp/broadcaster-sdk-diagnostic-XXXXXXXX)
+          trap 'rm -rf -- "$work"' EXIT
+          export FLATPAK_SYSTEM_DIR="$work/installation"
+          mkdir -p "$FLATPAK_SYSTEM_DIR"
+          flatpak remote-add --system --if-not-exists flathub https://flathub.org/repo/flathub.flatpakrepo
+          flatpak install --system --noninteractive -y flathub org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak update --system --noninteractive -y org.gnome.Sdk//51 org.gnome.Platform//51
+          flatpak --system list --columns=ref,active,installation
+          cat > "$work/manifest.json" <<'JSON'
+          {
+            "app-id": "io.github.Certain1989.BuilderDiagnostic",
+            "runtime": "org.gnome.Platform",
+            "runtime-version": "51",
+            "sdk": "org.gnome.Sdk",
+            "command": "diagnostic",
+            "modules": [{
+              "name": "diagnostic",
+              "buildsystem": "simple",
+              "build-commands": [
+                "install -d /app/bin",
+                "printf '#!/bin/sh\\necho builder-smoke-ok\\n' > /app/bin/diagnostic",
+                "chmod 755 /app/bin/diagnostic"
+              ]
+            }]
+          }
+          JSON
+          flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub --force-clean --arch=x86_64 --state-dir="$work/state" "$work/build" "$work/manifest.json"
+          flatpak build "$work/build" /app/bin/diagnostic | grep -Fx builder-smoke-ok
+      - name: Record diagnostic outcome
+        if: always()
+        shell: bash
+        run: |
+          echo "Inherited update: ${{ steps.inherited.outcome }}"
+          echo "Fresh installation and builder: ${{ steps.fresh.outcome }}"
+          df -h /
