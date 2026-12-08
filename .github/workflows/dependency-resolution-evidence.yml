@@ -14,11 +14,11 @@ jobs:
     container:
       image: archlinux:latest
     steps:
+      - name: Install registry and audit tools
+        run: pacman -Syu --noconfirm --needed rust git cargo-audit python ca-certificates
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - name: Install registry and audit tools
-        run: pacman -Syu --noconfirm --needed rust git cargo-audit python ca-certificates
       - name: Resolve and record both candidates
         shell: bash
         run: |
@@ -45,11 +45,13 @@ jobs:
             fi
           }
           audit evidence/security
+          cargo fetch --locked
           sed -i 's/gettext-rs = { version = "0.8",/gettext-rs = { version = "0.9",/' Cargo.toml
           grep -F 'gettext-rs = { version = "0.9",' Cargo.toml
           cargo update --verbose 2>&1 | tee evidence/compatible/update.log
           cp Cargo.toml Cargo.lock evidence/compatible/
           audit evidence/compatible
+          cargo fetch --locked
           cargo metadata --locked --format-version 1 > evidence/compatible/metadata.json
           cargo tree --locked -e features --target all > evidence/compatible/features.txt
           cargo tree --locked -d --target all > evidence/compatible/duplicates.txt
@@ -77,6 +79,21 @@ jobs:
           pathlib.Path("evidence/registry.json").write_text(json.dumps(rows,sort_keys=True))
           PY
           (cd evidence && find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS)
+      - name: Package public registry cache for offline compiler feedback
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="${CARGO_HOME:-$HOME/.cargo}"
+          mkdir -p registry-export
+          tar -C "$root" -czf registry-export/registry.tar.gz registry/index registry/cache
+          (cd registry-export && sha256sum registry.tar.gz > SHA256SUMS)
+      - name: Upload public registry cache
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: dependency-public-registry-cache
+          path: registry-export/
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload resolver and advisory evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
