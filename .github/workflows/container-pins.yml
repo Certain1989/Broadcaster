@@ -12,7 +12,7 @@ on:
       - '.github/workflows/release.yaml'
       - '.github/workflows/container-pins.yml'
       - 'tools/maintenance/container_pins.py'
-      - 'tests/maintenance/test_container_pins.py'
+      - 'tools/maintenance/test_container_pins.py'
 
 permissions:
   contents: read
@@ -31,7 +31,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Offline container pin regression tests
-        run: PYTHONPATH=tools/maintenance python3 -m unittest discover -s tests/maintenance -p test_container_pins.py -v
+        run: python3 -m unittest discover -s tools/maintenance -p test_container_pins.py -v
       - name: Inspect official registry manifests without pulling or executing images
         run: python3 tools/maintenance/container_pins.py
 
