@@ -1,0 +1,58 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Flatpak builder image maintenance
+
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/ci.yaml'
+      - '.github/workflows/release.yaml'
+      - '.github/workflows/container-pins.yml'
+      - 'tools/maintenance/container_pins.py'
+      - 'tests/maintenance/test_container_pins.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: container-pins-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Offline container pin regression tests
+        run: PYTHONPATH=tools/maintenance python3 -m unittest discover -s tests/maintenance -p test_container_pins.py -v
+      - name: Inspect official registry manifests without pulling or executing images
+        run: python3 tools/maintenance/container_pins.py
+
+  report:
+    needs: check
+    if: always() && github.repository == 'Certain1989/Broadcaster' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Report manifest check failure or recovery
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CHECK_RESULT: ${{ needs.check.result }}
+        run: |
+          if [[ "$CHECK_RESULT" == success ]]; then status=pass; else status=fail; fi
+          python3 tools/maintenance/issue_sync.py --key flatpak-builder-image \
+            --title 'Flatpak builder image check failed' --status "$status" \
+            --detail 'Inspect CI and release builder pins, registry availability and both required platform descriptors in the linked run. No automatic pin change.'
