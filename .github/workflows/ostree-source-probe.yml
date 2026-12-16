@@ -70,6 +70,15 @@ jobs:
                   mode, kind, oid = meta.split()
                   if kind == b'blob':
                       expected[sub + '/' + path.decode()] = (mode, oid)
+          dereferenced = {
+              'tests/gpghome/pubring.gpg': ('trusted/pubring.gpg', 'tests/gpghome/trusted/pubring.gpg'),
+              'tests/ostree-grub-generator': ('../src/boot/grub2/ostree-grub-generator', 'src/boot/grub2/ostree-grub-generator'),
+              'tests/libtest-core.sh': ('kolainst/data-shared/libtest-core.sh', 'tests/kolainst/data-shared/libtest-core.sh'),
+          }
+          for link, (literal, target) in dereferenced.items():
+              raw = subprocess.check_output(['git', '-C', 'source', 'show', 'v2026.7:' + link])
+              if expected[link][0] != b'120000' or raw != literal.encode() or expected[target][0] not in (b'100644', b'100755'):
+                  raise SystemExit('Unexpected signed symlink target: ' + link)
           seen, mapped, mismatched, extra = set(), set(), [], []
           total = 0
           with tarfile.open('libostree-2026.7.tar.xz', 'r:xz') as archive:
@@ -99,6 +108,12 @@ jobs:
                       extra.append(name)
                       continue
                   mode, oid = expected[name]
+                  if name in dereferenced and member.isfile():
+                      # Automake dist materializes these three test symlinks.
+                      mode, oid = expected[dereferenced[name][1]]
+                      if member.mode & 0o111:
+                          raise SystemExit('Unexpected executable mode for materialized test fixture')
+                      mode = b'100644'
                   digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode()
                   if digest != oid or (mode == b'120000') != member.issym() or (member.isfile() and (mode == b'100755') != bool(member.mode & 0o111)):
                       mismatched.append(name)
@@ -113,7 +128,7 @@ jobs:
               raise SystemExit('Tracked archive content requires review')
           PY
       - name: Retain verified official release archive for source inspection
-        if: always() && steps.provenance.outputs.verified == 'true'
+        if: success() && steps.provenance.outputs.verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ostree-upstream-source-probe
@@ -122,6 +137,7 @@ jobs:
           retention-days: 7
 
   fedora:
+    needs: source
     if: github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
@@ -132,7 +148,7 @@ jobs:
           - runner: ubuntu-24.04-arm
             arch: aarch64
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
+    timeout-minutes: 20
     container:
       image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
     steps:
@@ -163,8 +179,8 @@ jobs:
           # Use the distribution keyring already populated by the signed DNF transaction.
           rpm -ql fedora-gpg-keys | grep -F fedora-45
           rpmkeys --checksig --verbose "${rpms[0]}" | tee signature.txt
-          grep -Ei 'signature.*: OK' signature.txt
-          sha256sum "${rpms[0]}"
+          grep -Ei 'signature.*4f50a6114cd5c6976a7f1179655a4b02f577861e: OK' signature.txt
+          printf '%s  %s\n' 4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785 "${rpms[0]}" | sha256sum -c -
           rpm -qp --qf '%{NAME} %{EVR} %{ARCH}\n' "${rpms[0]}"
           rpm -qp --requires "${rpms[0]}"
           # Extract only after signature verification, without executing the spec or patches.
@@ -180,4 +196,61 @@ jobs:
           name: fedora-ostree-recipe-${{ matrix.arch }}
           path: ostree-recipe-evidence/*.src.rpm
           if-no-files-found: error
+          retention-days: 7
+      - name: Download the same-run verified upstream source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ostree-upstream-source-probe
+          path: ostree-recipe-evidence/upstream
+      - name: Resolve signed Fedora build dependencies and construct RPMs without installing them
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/ostree-recipe-evidence"
+          printf '%s  %s\n' 43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c upstream/libostree-2026.7.tar.xz | sha256sum -c -
+          printf '%s  %s\n' 4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785 ostree-2026.4-1.fc45.src.rpm | sha256sum -c -
+          test "$(find recipe -maxdepth 1 -type f | wc -l)" -eq 2
+          test -f recipe/ostree.spec
+          test -f recipe/libostree-2026.4.tar.xz
+          ! grep -Eq '^Patch[0-9]*:' recipe/ostree.spec
+          dnf_args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
+          for repo in fedora updates; do
+            dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y upgrade
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install dnf5-plugins gcc gcc-c++ which findutils diffutils patch tar xz shadow-utils util-linux time
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y builddep ./ostree-2026.4-1.fc45.src.rpm
+          rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > installed-build-dependencies.txt
+          useradd --create-home --home-dir /var/tmp/ostreebuild ostreebuild
+          top=/var/tmp/ostreebuild/rpmbuild
+          install -d -o ostreebuild -g ostreebuild "$top"/{SOURCES,SPECS}
+          sed -e 's/^Version: 2026\.4$/Version: 2026.7/' -e 's/^Release: %autorelease$/Release: 0.1.ci%{?dist}/' recipe/ostree.spec > "$top/SPECS/ostree.spec"
+          grep -Fx 'Version: 2026.7' "$top/SPECS/ostree.spec"
+          grep -Fx 'Release: 0.1.ci%{?dist}' "$top/SPECS/ostree.spec"
+          diff -u recipe/ostree.spec "$top/SPECS/ostree.spec" || test "$?" -eq 1
+          cp upstream/libostree-2026.7.tar.xz "$top/SOURCES/"
+          chown -R ostreebuild:ostreebuild "$top"
+          # The verified release includes both submodules, so autogen needs no source fetch.
+          df -h .
+          /usr/bin/time -v timeout --kill-after=15s 720s runuser -u ostreebuild -- env -i HOME=/var/tmp/ostreebuild PATH=/usr/bin:/bin LANG=C.UTF-8 rpmbuild -ba --define "_topdir $top" "$top/SPECS/ostree.spec" 2>&1 | tee rpm-build.log
+          df -h .
+          mkdir built-rpms
+          find "$top/RPMS" -type f -name '*.rpm' -exec cp -t built-rpms -- {} +
+          shopt -s nullglob
+          built=(built-rpms/*.rpm)
+          test "${#built[@]}" -gt 0
+          for pkg in "${built[@]}"; do
+            rpm -qp --qf '%{NAME} %{EVR} %{ARCH}\n' "$pkg"
+          done
+          (cd built-rpms; sha256sum -- *.rpm > SHA256SUMS)
+      - name: Retain diagnostic build logs and RPMs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ostree-rpm-feasibility-${{ matrix.arch }}
+          path: |
+            ostree-recipe-evidence/installed-build-dependencies.txt
+            ostree-recipe-evidence/rpm-build.log
+            ostree-recipe-evidence/built-rpms/
+          if-no-files-found: warn
           retention-days: 7
