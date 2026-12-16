@@ -33,7 +33,7 @@ done
 sha256sum -- "${files[@]}" | cmp - SHA256SUMS
 for name in "${names[@]}"; do
   f="$name-2026.7-0.1.ci.fc45.$arch.rpm"
-  [[ $(rpm -qp --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}' "$f") == "$name 2026.7-0.1.ci.fc45.$arch" ]]
+  [[ $(rpm -qp --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$f") == "$name 0:2026.7-0.1.ci.fc45.$arch" ]]
 done
 [[ $mode == install ]] || exit 0
 # Resolve and replace the entire currently installed OSTree package family.
@@ -49,7 +49,7 @@ printf '%s\n' "${installed[@]}" | grep -Fx ostree-libs
 # No repositories participate; official package signature settings are intact.
 timeout --kill-after=10s 120s dnf5 --no-plugins --disable-repo='*' --setopt=localpkg_gpgcheck=0 --best -y install "${local_rpms[@]}"
 for name in "${installed[@]}"; do
-  [[ $(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$name") == "2026.7-0.1.ci.fc45.$arch" ]]
+  [[ $(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$name") == "0:2026.7-0.1.ci.fc45.$arch" ]]
 done
 rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E '^ostree($|[- ])' | sort
 lib=$(rpm -ql ostree-libs | grep -E '/libostree-1\.so\.1$')
@@ -66,3 +66,7 @@ for executable in flatpak flatpak-builder ostree; do
   fi
   "$executable" --version
 done
+# Exact reviewed effective versions: newer Flatpak/Builder behavior needs review.
+[[ $(flatpak --version) == 'Flatpak 1.18.6' ]]
+[[ $(flatpak-builder --version | sed 's/^flatpak-builder[- ]//') == 1.4.12 ]]
+[[ $(ostree --version | awk '/Version:/ {gsub(/[^0-9.]/,"",$2); print $2; exit}') == 2026.7 ]]

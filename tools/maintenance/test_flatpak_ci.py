@@ -31,6 +31,11 @@ case "$name" in
   dbus-run-session) export DBUS_SESSION_BUS_ADDRESS=unix:path=/fixture-bus; shift; exec "$@" ;;
   xvfb-run) export DISPLAY=:99; shift; exec "$@" ;;
   flatpak-builder) for last in "$@"; do :; done; cp "$last" "$GENERATED_MANIFEST" ;;
+  python3)
+    case "$1" in
+      */flatpak-ci-transaction.py) exit 0 ;;
+      *) exec "$REAL_PYTHON" "$@" ;;
+    esac ;;
 esac
 '''
 
@@ -42,7 +47,7 @@ class FlatpakCIContractTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
-        for name in ('flatpak', 'ostree', 'id', 'mktemp', 'dbus-run-session', 'xvfb-run', 'flatpak-builder'):
+        for name in ('flatpak', 'ostree', 'id', 'mktemp', 'dbus-run-session', 'xvfb-run', 'flatpak-builder', 'python3'):
             p = self.bin / name
             p.write_text(FAKE)
             p.chmod(0o755)
@@ -50,6 +55,9 @@ class FlatpakCIContractTests(unittest.TestCase):
         self.log.touch()
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         COMMAND_LOG=str(self.log), TEST_ROOT=str(self.root),
+                        REAL_PYTHON=shutil.which('python3'), FLATPAK_CI_REMOTE='flathub',
+                        FLATPAK_CI_REVIEWED_URL='https://example.invalid/repo',
+                        FLATPAK_CI_REVIEWED_KEYRING_SHA256='a' * 64,
                         GITHUB_ENV=str(self.root / 'env'), GITHUB_SHA='b' * 40,
                         GENERATED_MANIFEST=str(self.root / 'generated.json'))
         shutil.copytree(ROOT / 'build-aux', self.root / 'build-aux')
@@ -71,9 +79,9 @@ class FlatpakCIContractTests(unittest.TestCase):
         helper = 'source build-aux/flatpak-ci-transactions.sh; '
         ref = f'runtime/org.gnome.Sdk/{ARCH}/51'
         self.run_script('-c', helper + f'flatpak_ci_install flathub {ref}; flatpak_ci_update {ref}')
-        expected = ['--system', '--noninteractive', '-y', '--no-static-deltas']
-        self.assertEqual(self.commands(), [['flatpak', 'install', *expected, 'flathub', ref],
-                                           ['flatpak', 'update', *expected, ref]])
+        script = str(self.root / 'build-aux/flatpak-ci-transaction.py')
+        self.assertEqual(self.commands(), [['python3', script, 'install', 'flathub', ref],
+                                           ['python3', script, 'update', 'flathub', ref]])
         for invocation in ('flatpak_ci_update', 'flatpak_ci_update --appstream',
                            'flatpak_ci_install --no-gpg-verify',
                            'flatpak_ci_install flathub', 'flatpak_ci_update org.gnome.Sdk//51',
@@ -83,14 +91,14 @@ class FlatpakCIContractTests(unittest.TestCase):
 
     def test_runtime_preparation_explicit_sdk_extension(self):
         self.run_script('build-aux/prepare-flatpak-runtime-ci.sh', self.manifest)
-        cmds = [x for x in self.commands() if x[0] == 'flatpak' and x[1] in ('install', 'update')]
+        cmds = [x for x in self.commands() if x[0] == 'python3' and x[1].endswith('/flatpak-ci-transaction.py')]
         sdk = f'runtime/org.gnome.Sdk/{ARCH}/51'
         platform_ref = f'runtime/org.gnome.Platform/{ARCH}/51'
         ext = f'runtime/org.freedesktop.Sdk.Extension.rust-stable/{ARCH}/26.08'
-        flags = ['--system', '--noninteractive', '-y', '--no-static-deltas']
-        self.assertEqual(cmds, [['flatpak', 'install', *flags, 'flathub', sdk, platform_ref],
-                                ['flatpak', 'install', *flags, 'flathub', ext],
-                                ['flatpak', 'update', *flags, sdk, platform_ref, ext]])
+        script = str(self.root / 'build-aux/flatpak-ci-transaction.py')
+        self.assertEqual(cmds, [['python3', script, 'install', 'flathub', sdk, platform_ref],
+                                ['python3', script, 'install', 'flathub', ext],
+                                ['python3', script, 'update', 'flathub', sdk, platform_ref, ext]])
         self.assertIn('FLATPAK_SYSTEM_DIR=', (self.root / 'env').read_text())
 
     def test_changed_manifest_rejected_before_remote_operations(self):
@@ -104,7 +112,7 @@ class FlatpakCIContractTests(unittest.TestCase):
     def test_unstable_extension_rejected(self):
         self.env['EXTENSION_BRANCH'] = 'beta'
         self.run_script('build-aux/prepare-flatpak-runtime-ci.sh', self.manifest, good=False)
-        self.assertFalse(any('beta' in arg for c in self.commands() for arg in c))
+        self.assertFalse(any('beta' in arg for c in self.commands() if c[0] == 'python3' and c[1].endswith('/flatpak-ci-transaction.py') for arg in c[2:]))
         self.assertFalse((self.root / 'env').exists())
 
     def test_direct_builder_preserves_tests_and_never_installs_dependencies(self):

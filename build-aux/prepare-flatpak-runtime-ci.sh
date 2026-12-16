@@ -29,6 +29,10 @@ platform="runtime/org.gnome.Platform/$arch/51"
 work=$(mktemp -d /var/tmp/broadcaster-flatpak-XXXXXXXX)
 export FLATPAK_SYSTEM_DIR="$work/installation"
 mkdir -p "$FLATPAK_SYSTEM_DIR"
+# Require a reviewed keyring and URL, never trust an arbitrary remote setup.
+export FLATPAK_CI_REMOTE=flathub
+export FLATPAK_CI_REMOTE_URL="${FLATPAK_CI_REVIEWED_URL:?Reviewed Flathub URL required}"
+export FLATPAK_CI_KEYRING_SHA256="${FLATPAK_CI_REVIEWED_KEYRING_SHA256:?Reviewed Flathub keyring required}"
 timeout --kill-after=5s 90s flatpak remote-add --system flathub https://flathub.org/repo/flathub.flatpakrepo
 ostree --repo="$FLATPAK_SYSTEM_DIR/repo" config get 'remote "flathub".gpg-verify' | grep -Fx true
 flatpak_ci_install flathub "$sdk" "$platform"

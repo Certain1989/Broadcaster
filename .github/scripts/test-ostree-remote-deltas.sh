@@ -41,7 +41,7 @@ for i in range(4):
 PY
 export_version() {
   printf '%s\n' "$1" > "$work/runtime/usr/share/fixture/version"
-  flatpak build-export --runtime --arch="$arch" --no-update-summary \
+  flatpak build-export --runtime --arch="$arch" --no-update-summary "${@:2}" \
     --gpg-sign="$key" --gpg-homedir="$GNUPGHOME" "$work/repo" "$work/runtime" 1
   printf 'related %s\n' "$1" > "$work/extension/usr/share/fixture/version"
   flatpak build-export --runtime --arch="$arch" --no-update-summary \
@@ -80,11 +80,24 @@ for _ in {1..100}; do [[ -s "$work/port" ]] && break; kill -0 "$server_pid"; sle
 [[ -s "$work/port" ]]
 url="http://127.0.0.1:$(cat "$work/port")"
 select_installation() {
+  local fresh=0
   export FLATPAK_SYSTEM_DIR="$work/$1"
   mkdir -p "$FLATPAK_SYSTEM_DIR"
+  [[ -f $FLATPAK_SYSTEM_DIR/repo/config ]] || fresh=1
+  if [[ $1 == guarded ]]; then touch "$work/guard"; else rm -f "$work/guard"; fi
+  : > "$work/requests"
   # The same system installation scope used for CI, with no inherited refs.
   flatpak remote-add --system --if-not-exists --gpg-import="$work/public-key.gpg" fixture "$url"
   ostree --repo="$FLATPAK_SYSTEM_DIR/repo" config get 'remote "fixture".gpg-verify' | grep -Fx true
+  export FLATPAK_CI_REMOTE=fixture FLATPAK_CI_REMOTE_URL="$url"
+  export FLATPAK_CI_KEYRING_SHA256=$(sha256sum "$FLATPAK_SYSTEM_DIR/repo/fixture.trustedkeys.gpg" | awk '{print $1}')
+  if [[ $1 == guarded ]]; then
+    if grep -q '^/deltas/' "$work/requests"; then exit 1; fi
+    if [[ $fresh == 1 ]]; then
+      grep -E '^/(summary|summaries/)' "$work/requests"
+      echo 'REMOTE_ADD_ORACLE: no delta content request'
+    fi
+  fi
 }
 run_transaction() {
   local mode=$1 operation=$2 expected=$3
@@ -123,3 +136,25 @@ select_installation control
 run_transaction control update "$second"
 select_installation guarded
 run_transaction guarded update "$second"
+
+# Advertise an ordinary, signed new runtime revision and an unexpected
+# authenticator in the remote metadata. No authenticator program is supplied.
+# The restricted API must reject the transaction before any delta fetch or
+# deployment, even though the previous remote configuration was benign.
+export_version 3 --token-type=1
+third=$(ostree --repo="$work/repo" rev-parse "$ref")
+[[ $second != "$third" ]]
+flatpak build-update-repo --no-update-appstream --authenticator-name=org.example.UnexpectedAuthenticator \
+  --authenticator-install --gpg-sign="$key" --gpg-homedir="$GNUPGHOME" "$work/repo"
+: > "$work/requests"
+set +e
+flatpak_ci_update "$ref" "$extref" > "$work/auth-result" 2>&1
+result=$?
+set -e
+cat "$work/auth-result"
+[[ $result == 78 ]]
+grep -E '^REMOTE_POLICY_REJECTED: (unexpected authenticator metadata|unexpected authentication request|install-authenticator|unreviewed remote operation)$' "$work/auth-result"
+if grep -q '^/deltas/' "$work/requests"; then exit 1; fi
+grep -E '^/(summary|summaries/)' "$work/requests"
+[[ $(flatpak info --system --show-commit "$ref") == "$second" ]]
+echo 'AUTHENTICATOR_ORACLE: signed metadata refresh rejected before delta fetch or deployment'

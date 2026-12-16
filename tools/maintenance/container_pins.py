@@ -17,7 +17,7 @@ NATIVE = {"ci-fast.yaml": ("fast",),
           "epg-capacity.yaml": ("importer-capacity",),
           "rustsec-weekly.yml": ("rustsec",)}
 PACKAGING = ("ci.yaml", "release.yaml")
-OSTREE = {"ostree-source-probe.yml": ("fedora", "abi"), "container-pins.yml": ("ostree", "host-tools")}
+OSTREE = {"ostree-source-probe.yml": ("fedora", "abi", "sandbox"), "container-pins.yml": ("ostree", "host-tools")}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REQUIRED = {"amd64", "arm64"}
 INDEX_TYPES = {"application/vnd.oci.image.index.v1+json",

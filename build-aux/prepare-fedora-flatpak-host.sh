@@ -15,7 +15,7 @@ for repo in fedora updates; do
          "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
 done
 packages=(flatpak flatpak-builder ostree ostree-libs bubblewrap glycin-loaders glycin-libs gdk-pixbuf2
-          dbus-daemon dbus-tools xorg-x11-server-Xvfb xorg-x11-xauth python3 ccache
+          python3-gobject-base dbus-daemon dbus-tools xorg-x11-server-Xvfb xorg-x11-xauth python3 ccache
           git ca-certificates tar gzip binutils which findutils diffutils)
 if [[ $profile == devel ]]; then packages+=(ffmpeg-free openssl); fi
 timeout --kill-after=10s 600s dnf5 "${args[@]}" -y upgrade --refresh
