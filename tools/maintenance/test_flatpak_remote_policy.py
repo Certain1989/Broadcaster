@@ -55,33 +55,45 @@ class RemotePolicyTests(unittest.TestCase):
     def test_content_transport_exact_policy(self):
         primary = 'http://127.0.0.1:1234/primary/'
         fallback = 'http://127.0.0.1:1234/mirror/'
-        path, data = POLICY.mirror_list(self.root, 'fixture', primary, fallback)
-        path.write_bytes(data)
-        path.chmod(0o600)
         base = self.base.replace('http://127.0.0.1:1234', primary).replace('mode=bare-user-only', 'mode=bare-user-only\nmin-free-space-size=10GB')
-        base += 'contenturl=mirrorlist=' + path.as_uri() + '\n'
         self.config.write_text(base)
         POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
+        alternate = base + 'contenturl=' + fallback + '\n'
+        self.config.write_text(alternate)
+        POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
         for extra in ('tls-permissive=true\n', 'metalink=https://example.invalid/\n', 'gpgkeypath=/tmp/other\n'):
-            self.config.write_text(base + extra)
+            self.config.write_text(alternate + extra)
             with self.assertRaises(POLICY.PolicyError):
-                POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
-        self.config.write_text(base)
+                POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
+        self.config.write_text(alternate)
+        with self.assertRaises(POLICY.PolicyError):
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
         with self.assertRaises(POLICY.PolicyError):
             POLICY.check_remote(self.root, 'fixture', primary, self.keyhash)
-        path.write_bytes(data[::-1])
+        self.config.write_text(alternate.replace(fallback, 'https://example.invalid/'))
         with self.assertRaises(POLICY.PolicyError):
-            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
-        path.write_bytes(data)
-        path.chmod(0o644)
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
+        self.config.write_text(base)
         with self.assertRaises(POLICY.PolicyError):
-            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
 
     def test_only_named_content_transport(self):
-        POLICY.mirror_list(self.root, 'flathub', POLICY.PRIMARY_URL, POLICY.FALLBACK_URL)
+        POLICY.validate_content_fallback('flathub', POLICY.PRIMARY_URL, POLICY.FALLBACK_URL)
         for url in ('http://mirrors.ustc.edu.cn/flathub/', 'https://example.invalid/', POLICY.FALLBACK_URL + 'other'):
             with self.assertRaises(POLICY.PolicyError):
-                POLICY.mirror_list(self.root, 'flathub', POLICY.PRIMARY_URL, url)
+                POLICY.validate_content_fallback('flathub', POLICY.PRIMARY_URL, url)
+
+    def test_only_exact_primary_ordinary_404_can_retry(self):
+        url = POLICY.PRIMARY_URL
+        ref = 'runtime/org.example.Runtime/x86_64/1'
+        path = 'objects/ab/' + 'c' * 62 + '.filez'
+        message = f'While pulling {ref} from remote flathub: While fetching {url}{path}: Server returned HTTP 404'
+        self.assertTrue(POLICY.primary_missing_object(message, 'flathub', url, ref))
+        for changed in (message.replace('404', '403'), message.replace('404', '500'),
+                        message.replace('.filez', '.commitmeta'), message.replace('.filez', '.commit'),
+                        message.replace(url, POLICY.FALLBACK_URL), message.replace(ref, ref + '0'),
+                        message.replace(path, 'summary.idx'), message + ' checksum mismatch'):
+            self.assertFalse(POLICY.primary_missing_object(changed, 'flathub', url, ref))
 
     def test_ref_restriction(self):
         self.assertTrue(POLICY.valid_ref('runtime/org.example.Runtime/x86_64/1', 'x86_64'))

@@ -7,7 +7,6 @@ import os
 import platform
 import re
 import resource
-import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -33,16 +32,24 @@ FILE_LIMIT = 2 * 1024**3
 CPU_LIMIT = 600
 
 
-def mirror_list(root, remote, url, fallback):
+def validate_content_fallback(remote, url, fallback):
     if remote == 'flathub':
         require(url == PRIMARY_URL and fallback == FALLBACK_URL, 'unreviewed content transport')
     else:
         require(remote == 'fixture' and re.fullmatch(r'http://127\.0\.0\.1:[0-9]+/primary/', url)
                 and fallback == url.replace('/primary/', '/mirror/'), 'unreviewed content transport')
-    return root / 'content-mirrors.txt', (url + '\n' + fallback + '\n').encode()
 
 
-def check_remote(root, remote, url, keyhash, fallback=None):
+def primary_missing_object(message, remote, url, ref):
+    # The pinned OSTree/Flatpak English diagnostic must identify precisely an
+    # ordinary content object on the primary. No metadata/auth/parse retry.
+    return re.fullmatch(
+        rf'While pulling {re.escape(ref)} from remote {re.escape(remote)}: '
+        rf'While fetching {re.escape(url)}objects/[0-9a-f]{{2}}/[0-9a-f]{{62}}\.filez: '
+        r'Server returned HTTP 404', message) is not None
+
+
+def check_remote(root, remote, url, keyhash, fallback=None, alternate=False):
     config = configparser.ConfigParser(interpolation=None, strict=True)
     with (root / 'repo/config').open() as stream:
         config.read_file(stream)
@@ -56,14 +63,8 @@ def check_remote(root, remote, url, keyhash, fallback=None):
     require(settings.get('xa.default-token-type', '0') == '0', 'unexpected authentication token policy')
     require(not settings.getboolean('xa.oci', fallback=False), 'unexpected OCI remote')
     if fallback:
-        path, expected = mirror_list(root, remote, url, fallback)
-        require(path.is_file() and not path.is_symlink(), 'missing controlled content list')
-        info = path.stat()
-        require(info.st_uid == os.geteuid() and stat.S_IMODE(info.st_mode) == 0o600,
-                'unexpected content list ownership or mode')
-        require(info.st_size == len(expected) and path.read_bytes() == expected
-                and settings.get('contenturl') == 'mirrorlist=' + path.as_uri(),
-                'unexpected content list or URL')
+        validate_content_fallback(remote, url, fallback)
+        require(settings.get('contenturl') == (fallback if alternate else None), 'unexpected content URL')
         require(not any(k in settings for k in ('metalink', 'proxy', 'gpgkeypath', 'tls-ca-path',
                                                 'tls-client-cert-path', 'tls-client-key-path', 'http-headers')),
                 'unexpected transport or signing override')
@@ -81,16 +82,16 @@ def configure_content(root, remote, url, keyhash, fallback):
     require(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'invalid isolated installation')
     require(remote in ('flathub', 'fixture') and re.fullmatch(r'[0-9a-f]{64}', keyhash), 'invalid remote or keyring hash')
     check_remote(root, remote, url, keyhash)
-    path, content = mirror_list(root, remote, url, fallback)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
-    with os.fdopen(fd, 'wb') as stream:
-        stream.write(content)
-    for key, value in ((f'remote "{remote}".contenturl', 'mirrorlist=' + path.as_uri()),
-                       ('core.min-free-space-size', '10GB')):
-        subprocess.run(['/usr/bin/ostree', f'--repo={root / "repo"}', 'config', 'set', key, value],
-                       check=True, timeout=15)
+    validate_content_fallback(remote, url, fallback)
+    set_config(root, 'core.min-free-space-size', '10GB')
     (root / 'ci-home').mkdir(mode=0o700)
     check_remote(root, remote, url, keyhash, fallback)
+
+
+def set_config(root, key, value=None):
+    args = ['/usr/bin/ostree', f'--repo={root / "repo"}', 'config']
+    args += ['unset', key] if value is None else ['set', key, value]
+    subprocess.run(args, check=True, timeout=15)
 
 
 def check_limits():
@@ -137,44 +138,117 @@ def run(action, remote, refs):
     bus = root / 'forbidden-authenticator-bus'
     require(not bus.exists() and not bus.is_symlink(), 'unexpected session bus')
     os.environ['DBUS_SESSION_BUS_ADDRESS'] = f'unix:path={bus}'
-    installation = Flatpak.Installation.new_for_path(Gio.File.new_for_path(str(root)), False, None)
-    transaction = Flatpak.Transaction.new_for_installation(installation, None)
-    transaction.set_no_interaction(True)
-    transaction.set_disable_static_deltas(True)
-    transaction.set_default_arch(arch)
+    from gi.repository import GLib
 
-    # Base class only: never use the CLI/quiet subclasses' nested installers.
-    # The auth signal can be emitted before ready-pre-auth during resolution.
-    for signal in ('install-authenticator', 'add-new-remote', 'basic-auth-start', 'webflow-start'):
-        transaction.connect(signal, lambda *_args, name=signal: deny(name))
+    def new_installation():
+        instance = Flatpak.Installation.new_for_path(Gio.File.new_for_path(str(root)), False, None)
+        require(instance.drop_caches(None), 'cannot drop installation caches')
+        return instance
 
-    def ready(tx):
+    def installed_commits(instance):
+        result = {ref.format_ref(): (ref.get_origin(), ref.get_commit())
+                  for ref in instance.list_installed_refs(None)}
+        require(all(valid_ref(ref, arch) and origin == remote and re.fullmatch(r'[0-9a-f]{64}', commit or '')
+                    for ref, (origin, commit) in result.items()), 'unexpected installed ref or origin')
+        return result
+
+    before = installed_commits(new_installation())
+
+    def attempt(alternate=False, expected_plan=None):
+        check_remote(root, remote, url, keyhash, fallback, alternate)
+        installation = new_installation()
+        require(installed_commits(installation) == before, 'installed state changed before transport attempt')
+        transaction = Flatpak.Transaction.new_for_installation(installation, None)
+        transaction.set_no_interaction(True)
+        transaction.set_disable_static_deltas(True)
+        transaction.set_default_arch(arch)
+        plan = None
+        missing = None
+
+        # Base class only: never invoke the CLI's authenticator installer.
+        for signal in ('install-authenticator', 'add-new-remote', 'basic-auth-start', 'webflow-start'):
+            transaction.connect(signal, lambda *_args, name=signal: deny(name))
+
+        def check_operations(tx, resolved=False):
+            nonlocal plan
+            try:
+                check_remote(root, remote, url, keyhash, fallback, alternate)
+                current = {}
+                for op in tx.get_operations():
+                    ref, commit, kind = op.get_ref(), op.get_commit(), op.get_operation_type()
+                    require(op.get_remote() == remote and valid_ref(ref, arch), 'unreviewed remote operation')
+                    require(kind in (Flatpak.TransactionOperationType.INSTALL,
+                                     Flatpak.TransactionOperationType.UPDATE), 'unreviewed operation type')
+                    require(not op.get_requires_authentication(), 'unexpected authentication request')
+                    if resolved and fallback:
+                        require(ref not in current and re.fullmatch(r'[0-9a-f]{64}', commit or ''), 'invalid resolved commit plan')
+                        current[ref] = (commit, kind)
+                if resolved and fallback:
+                    require(plan is None or plan == current, 'transaction plan changed')
+                    if alternate:
+                        require(current == expected_plan, 'retry plan changed')
+                        print('CONTENT_PLAN_ORACLE: identical signed primary commit plan', flush=True)
+                    plan = current
+                return True
+            except Exception as exc:
+                deny(str(exc))
+
+        def operation_error(_tx, op, error, _details):
+            nonlocal missing
+            # False aborts the transaction. Only the typed exact 404 on an
+            # ordinary primary object can authorize one subsequent attempt.
+            if (fallback and not alternate and plan is not None and op.get_ref() in plan
+                    and error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)
+                    and primary_missing_object(error.message, remote, url, op.get_ref())):
+                missing = error.message
+            else:
+                missing = None
+            return False
+
+        transaction.connect('ready-pre-auth', check_operations)
+        transaction.connect('ready', lambda tx: check_operations(tx, True))
+        transaction.connect('operation-error', operation_error)
+        for ref in refs:
+            if action == 'install' and ref not in before:
+                require(transaction.add_install(remote, ref, None), 'cannot queue install')
+            else:
+                require(ref in before, 'requested update is not installed')
+                require(transaction.add_update(ref, None, None), 'cannot queue update')
         try:
-            check_remote(root, remote, url, keyhash, fallback)
-            for op in tx.get_operations():
-                require(op.get_remote() == remote and valid_ref(op.get_ref(), arch), 'unreviewed remote operation')
-                require(op.get_operation_type() in (Flatpak.TransactionOperationType.INSTALL,
-                                                     Flatpak.TransactionOperationType.UPDATE), 'unreviewed operation type')
-                require(not op.get_requires_authentication(), 'unexpected authentication request')
-            return True
-        except Exception as exc:
-            deny(str(exc))
+            require(transaction.run(None), 'transaction failed')
+        except GLib.Error as exc:
+            if (missing is None or exc.message != f'Aborted due to failure ({missing})'
+                    or not plan):
+                raise
+            check_remote(root, remote, url, keyhash, fallback, alternate)
+            # Flatpak operations are individually atomic, not collectively
+            # atomic. Never retry a partially deployed plan.
+            require(installed_commits(new_installation()) == before, 'primary failure partially deployed runtime refs')
+            print('CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment', flush=True)
+            return plan
+        check_remote(root, remote, url, keyhash, fallback, alternate)
+        after = installed_commits(new_installation())
+        require(all(ref in after for ref in refs), 'requested runtime missing')
+        if fallback:
+            require(plan is not None, 'missing resolved commit plan')
+            expected = dict(before)
+            expected.update({ref: (remote, commit) for ref, (commit, _kind) in plan.items()})
+            require(after == expected, 'deployed commit plan differs from signed resolution')
+        return None
 
-    transaction.connect('ready-pre-auth', ready)
-    transaction.connect('ready', ready)
-    installed = {ref.format_ref(): ref.get_origin() for ref in installation.list_installed_refs(None)}
-    require(all(valid_ref(ref, arch) and origin == remote for ref, origin in installed.items()), 'unexpected installed ref or origin')
-    for ref in refs:
-        if action == 'install' and ref not in installed:
-            require(transaction.add_install(remote, ref, None), 'cannot queue install')
-        else:
-            require(ref in installed, 'requested update is not installed')
-            require(transaction.add_update(ref, None, None), 'cannot queue update')
-    require(transaction.run(None), 'transaction failed')
-    check_remote(root, remote, url, keyhash, fallback)
-    installed = {ref.format_ref(): ref.get_origin() for ref in installation.list_installed_refs(None)}
-    require(all(valid_ref(ref, arch) and origin == remote for ref, origin in installed.items()), 'unexpected installed ref or origin')
-    require(all(ref in installed for ref in refs), 'requested runtime missing')
+    plan = attempt()
+    if plan is not None:
+        # Do not use OSTree's in-request mirrorlist retry: v2026.7 appends
+        # successful mirror data to a failed primary response body. Use a
+        # fresh transaction and fetcher, with primary summary/signature URL
+        # unchanged, exactly one alternate content URL, and no new authority.
+        key = f'remote "{remote}".contenturl'
+        set_config(root, key, fallback)
+        try:
+            require(attempt(True, plan) is None, 'unexpected additional transport retry')
+        finally:
+            set_config(root, key)
+            check_remote(root, remote, url, keyhash, fallback)
 
 
 if __name__ == '__main__':

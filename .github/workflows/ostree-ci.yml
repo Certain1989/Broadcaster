@@ -509,7 +509,7 @@ jobs:
         run: |
           set -euo pipefail
           timeout --kill-after=10s 240s bash probe-source/.github/scripts/test-ostree-content-fallback.sh 2>&1 | tee "$GITHUB_WORKSPACE/content-oracle.log"
-          for oracle in primary fallback missing wrong-content wrong-signature; do
+          for oracle in primary fallback missing wrong-content drift wrong-signature; do
             grep -Fx "CONTENT_ORACLE: $oracle" "$GITHUB_WORKSPACE/content-oracle.log"
           done
       - name: Retain diagnostic qualification evidence

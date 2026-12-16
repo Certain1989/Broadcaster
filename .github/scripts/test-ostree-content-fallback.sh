@@ -54,9 +54,10 @@ printf 'alternate revision\n' > "$work/runtime/usr/share/fixture/payload"
 export_repo "$work/mirror"
 [[ $(ostree --repo="$work/mirror" rev-parse "$ref") != "$expected" ]]
 cp "$work/primary/$object" "$work/original.filez"
-python3 - "$work" <<'PY' > "$work/server-output" 2>&1 &
+python3 - "$work" "$object" <<'PY' > "$work/server-output" 2>&1 &
 import http.server, pathlib, sys, urllib.parse
 root = pathlib.Path(sys.argv[1])
+missing_path = "/primary/" + sys.argv[2]
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(root), **kwargs)
@@ -73,6 +74,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith('/mirror/') and path.endswith('.commitmeta'):
             self.send_error(403)
             return
+        # Serve a genuinely changed, signed primary snapshot only after the
+        # first missing-object response in the drift test. Keep request logs
+        # in the original authority namespace; the mirror cannot select refs.
+        if 'If-Modified-Since' in self.headers:
+            del self.headers['If-Modified-Since']
+        if 'If-None-Match' in self.headers:
+            del self.headers['If-None-Match']
+        if path == missing_path and (root / 'switch-primary').exists() and not (root / 'switched').exists():
+            self.send_error(404)
+            (root / 'switched').touch()
+            return
+        if path.startswith('/primary/') and (root / 'switched').exists():
+            self.path = '/mirror/' + path.removeprefix('/primary/')
         super().do_GET()
     def log_message(self, fmt, *args):
         pass
@@ -116,7 +130,10 @@ positive() {
     if grep -q '^/mirror/' "$work/requests"; then exit 1; fi
   else
     check_fallback
+    grep -Fx 'CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment' "$work/result"
+    grep -Fx 'CONTENT_PLAN_ORACLE: identical signed primary commit plan' "$work/result"
   fi
+  if ostree --repo="$FLATPAK_SYSTEM_DIR/repo" config get 'remote "fixture".contenturl'; then exit 1; fi
   echo "CONTENT_ORACLE: $1"
 }
 negative() {
@@ -132,6 +149,8 @@ negative() {
   if flatpak info --system --show-commit "$ref"; then exit 1; fi
   check_requests
   check_fallback
+  grep -Fx 'CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment' "$work/result"
+  grep -Fx 'CONTENT_PLAN_ORACLE: identical signed primary commit plan' "$work/result"
   echo "CONTENT_ORACLE: $1"
 }
 positive primary
@@ -144,6 +163,21 @@ cp "$work/mirror/$other" "$work/mirror/$object"
 negative wrong-content 'checksum|corrupt'
 cp "$work/original.filez" "$work/primary/$object"
 cp "$work/original.filez" "$work/mirror/$object"
+# An authentic but changed primary plan must stop before any alternate pull.
+touch "$work/switch-primary"
+select_installation drift "$work/public-key.gpg"
+set +e
+flatpak_ci_install fixture "$ref" > "$work/result" 2>&1
+result=$?
+set -e
+cat "$work/result"
+[[ $result == 78 && -f $work/switched ]]
+grep -Fx 'CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment' "$work/result"
+grep -Fx 'REMOTE_POLICY_REJECTED: retry plan changed' "$work/result"
+if flatpak info --system --show-commit "$ref" || grep -q '^/mirror/' "$work/requests"; then exit 1; fi
+check_requests
+rm "$work/switch-primary" "$work/switched"
+echo 'CONTENT_ORACLE: drift'
 # A distinct local signing key must not authorize the primary's signed refs.
 set +e
 (select_installation wrong-signature "$work/wrong-key.gpg" && flatpak_ci_install fixture "$ref") > "$work/result" 2>&1
