@@ -1,12 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Broadcaster contributors
 # SPDX-License-Identifier: CC0-1.0
-name: OSTree RPM ABI feasibility probe
+name: OSTree remote delta exclusion probe
 
 on:
   pull_request:
     branches: [main]
     paths:
       - '.github/workflows/ostree-source-probe.yml'
+      - '.github/scripts/test-ostree-remote-deltas.sh'
 
 permissions:
   contents: read
@@ -28,7 +29,7 @@ jobs:
             artifact: 17046241702
             manifest: fee79d3c33279b34a4040d45828003cc1bc6474dbef53e2453688c17048ad5e1
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
+    timeout-minutes: 15
     container:
       image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
     steps:
@@ -74,7 +75,7 @@ jobs:
             dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
           done
           timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y upgrade --refresh
-          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install flatpak flatpak-builder ostree ostree-libs ostree-tests binutils python3 diffutils findutils file gnupg2 attr fuse3 xz openssl curl which shadow-utils util-linux procps-ng
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install flatpak flatpak-builder ostree ostree-libs ostree-tests binutils python3 diffutils findutils file gnupg2 attr fuse3 xz openssl curl which shadow-utils util-linux procps-ng git ca-certificates tar gzip
           rpm -q flatpak flatpak-builder ostree ostree-libs ostree-tests
           flatpak --version
           flatpak-builder --version
@@ -132,53 +133,28 @@ jobs:
             test "$(readlink -f "$linked")" = "$(readlink -f "$lib")"
           done
           echo 'ABI: no missing versioned OSTree exports; actual Fedora client linkage verified'
-      - name: Exercise upstream signed-pull and delta-signature tests
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: probe-source
+      - name: Verify ordinary signed install and update exclude remote delta content
         shell: bash
         run: |
           set -euo pipefail
-          # Exact selectors and expected negative markers, never a zero-test pass.
-          useradd --create-home --home-dir /var/tmp/ostreetest ostreetest
-          mapfile -t helpers < <(rpm -ql ostree-tests | grep -E '/ostree-trivial-httpd$')
-          test "${#helpers[@]}" -eq 1
-          test -x "${helpers[0]}"
-          for testname in test-signed-pull.sh test-delta-sign.sh test-signed-pull-summary.sh test-pull-summary-sigs.sh test-delta.sh; do
-            mapfile -t files < <(rpm -ql ostree-tests | grep -E "/$testname$")
-            test "${#files[@]}" -eq 1
-            test -f "${files[0]}"
-            testdir=$(mktemp -d /var/tmp/ostree-test.XXXXXXXX)
-            chown ostreetest:ostreetest "$testdir"
-            (cd "$testdir"; timeout --kill-after=5s 90s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 OSTREE_HTTPD="${helpers[0]}" bash "${files[0]}") 2>&1 | tee "$GITHUB_WORKSPACE/$testname.log"
-            ! grep -E '^not ok' "$GITHUB_WORKSPACE/$testname.log"
-            case "$testname" in
-              test-signed-pull.sh)
-                grep -Fx 'ok pull failure without keys preloaded' "$GITHUB_WORKSPACE/$testname.log"
-                grep -Fx 'ok pull failure with incorrect key option' "$GITHUB_WORKSPACE/$testname.log"
-                ;;
-              test-delta-sign.sh)
-                grep -Fx 'ok apply offline failed with signature verification forced and no key' "$GITHUB_WORKSPACE/$testname.log"
-                grep -Fx 'ok apply offline failed with dummy and bad key' "$GITHUB_WORKSPACE/$testname.log"
-                ;;
-              test-signed-pull-summary.sh)
-                grep -E '^ok .*pull with missing summary fails$' "$GITHUB_WORKSPACE/$testname.log"
-                grep -E '^ok .*pull with invalid .*summary signature via metalink fails$' "$GITHUB_WORKSPACE/$testname.log"
-                ;;
-              test-pull-summary-sigs.sh)
-                grep -Fx 'ok pull with missing summary fails' "$GITHUB_WORKSPACE/$testname.log"
-                grep -Fx 'ok pull with invalid summary gpg signature fails' "$GITHUB_WORKSPACE/$testname.log"
-                ;;
-              test-delta.sh)
-                grep -Fx 'ok reject applying a delta to bare-split-xattrs' "$GITHUB_WORKSPACE/$testname.log"
-                ;;
-            esac
+          timeout --kill-after=10s 600s bash probe-source/.github/scripts/test-ostree-remote-deltas.sh 2>&1 | tee "$GITHUB_WORKSPACE/delta-oracle.log"
+          for mode in control guarded; do
+            for operation in install update; do
+              grep -Fx "DELTA_ORACLE: $mode $operation exact signed commit, expected request behavior" "$GITHUB_WORKSPACE/delta-oracle.log"
+            done
           done
       - name: Retain diagnostic qualification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ostree-abi-evidence-${{ matrix.arch }}
+          name: ostree-delta-exclusion-evidence-${{ matrix.arch }}
           path: |
             *-symbols.txt
             *-linkage.txt
-            test-*.sh.log
+            delta-oracle.log
           if-no-files-found: warn
           retention-days: 7
