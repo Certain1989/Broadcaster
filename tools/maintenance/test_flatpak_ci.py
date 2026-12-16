@@ -1,0 +1,136 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Offline command-contract tests for the explicit Flatpak CI route."""
+import json
+import os
+import platform
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = 'io.github.Certain1989.Broadcaster'
+ARCH = platform.machine()
+FAKE = r'''#!/bin/sh
+name=${0##*/}
+printf '%s' "$name" >> "$COMMAND_LOG"
+for arg in "$@"; do printf '\t%s' "$arg" >> "$COMMAND_LOG"; done
+printf '\n' >> "$COMMAND_LOG"
+case "$name" in
+  id) echo 0 ;;
+  mktemp) mkdir "$TEST_ROOT/fresh-installation"; echo "$TEST_ROOT/fresh-installation" ;;
+  ostree) echo true ;;
+  flatpak)
+    case "$1:$3" in
+      info:--show-metadata) printf '[Extension org.freedesktop.Sdk.Extension]\nversion=%s\n' "${EXTENSION_BRANCH:-26.08}" ;;
+      info:--show-commit) printf '%064d\n' 0 ;;
+      build-bundle:*) printf 'fixture bundle\n' > "$3" ;;
+    esac ;;
+  dbus-run-session) export DBUS_SESSION_BUS_ADDRESS=unix:path=/fixture-bus; shift; exec "$@" ;;
+  xvfb-run) export DISPLAY=:99; shift; exec "$@" ;;
+  flatpak-builder) for last in "$@"; do :; done; cp "$last" "$GENERATED_MANIFEST" ;;
+esac
+'''
+
+
+class FlatpakCIContractTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.bin = self.root / 'bin'
+        self.bin.mkdir()
+        for name in ('flatpak', 'ostree', 'id', 'mktemp', 'dbus-run-session', 'xvfb-run', 'flatpak-builder'):
+            p = self.bin / name
+            p.write_text(FAKE)
+            p.chmod(0o755)
+        self.log = self.root / 'commands'
+        self.log.touch()
+        self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
+                        COMMAND_LOG=str(self.log), TEST_ROOT=str(self.root),
+                        GITHUB_ENV=str(self.root / 'env'), GITHUB_SHA='b' * 40,
+                        GENERATED_MANIFEST=str(self.root / 'generated.json'))
+        shutil.copytree(ROOT / 'build-aux', self.root / 'build-aux')
+        self.manifest = f'build-aux/{APP}.json'
+
+    def run_script(self, *args, good=True):
+        p = subprocess.run(['bash', *args], cwd=self.root, env=self.env,
+                           text=True, capture_output=True, timeout=30)
+        if good:
+            self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
+        else:
+            self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
+        return p
+
+    def commands(self):
+        return [line.split("\t") for line in self.log.read_text().splitlines()]
+
+    def test_explicit_transactions_and_invalid_inputs(self):
+        helper = 'source build-aux/flatpak-ci-transactions.sh; '
+        ref = f'runtime/org.gnome.Sdk/{ARCH}/51'
+        self.run_script('-c', helper + f'flatpak_ci_install flathub {ref}; flatpak_ci_update {ref}')
+        expected = ['--system', '--noninteractive', '-y', '--no-static-deltas']
+        self.assertEqual(self.commands(), [['flatpak', 'install', *expected, 'flathub', ref],
+                                           ['flatpak', 'update', *expected, ref]])
+        for invocation in ('flatpak_ci_update', 'flatpak_ci_update --appstream',
+                           'flatpak_ci_install --no-gpg-verify',
+                           'flatpak_ci_install flathub', 'flatpak_ci_update org.gnome.Sdk//51',
+                           'flatpak_ci_update runtime/org.gnome.Sdk/i686/51'):
+            self.run_script('-c', helper + invocation, good=False)
+        self.assertEqual(len(self.commands()), 2)
+
+    def test_runtime_preparation_explicit_sdk_extension(self):
+        self.run_script('build-aux/prepare-flatpak-runtime-ci.sh', self.manifest)
+        cmds = [x for x in self.commands() if x[0] == 'flatpak' and x[1] in ('install', 'update')]
+        sdk = f'runtime/org.gnome.Sdk/{ARCH}/51'
+        platform_ref = f'runtime/org.gnome.Platform/{ARCH}/51'
+        ext = f'runtime/org.freedesktop.Sdk.Extension.rust-stable/{ARCH}/26.08'
+        flags = ['--system', '--noninteractive', '-y', '--no-static-deltas']
+        self.assertEqual(cmds, [['flatpak', 'install', *flags, 'flathub', sdk, platform_ref],
+                                ['flatpak', 'install', *flags, 'flathub', ext],
+                                ['flatpak', 'update', *flags, sdk, platform_ref, ext]])
+        self.assertIn('FLATPAK_SYSTEM_DIR=', (self.root / 'env').read_text())
+
+    def test_changed_manifest_rejected_before_remote_operations(self):
+        p = self.root / self.manifest
+        m = json.loads(p.read_text())
+        m['sdk-extensions'].append('org.example.Unreviewed')
+        p.write_text(json.dumps(m))
+        self.run_script('build-aux/prepare-flatpak-runtime-ci.sh', self.manifest, good=False)
+        self.assertFalse(any(c[0] == 'flatpak' for c in self.commands()))
+
+    def test_unstable_extension_rejected(self):
+        self.env['EXTENSION_BRANCH'] = 'beta'
+        self.run_script('build-aux/prepare-flatpak-runtime-ci.sh', self.manifest, good=False)
+        self.assertFalse(any('beta' in arg for c in self.commands() for arg in c))
+        self.assertFalse((self.root / 'env').exists())
+
+    def test_direct_builder_preserves_tests_and_never_installs_dependencies(self):
+        # The real script requires a fresh installation and fresh builder paths.
+        system = self.root / 'system'
+        system.mkdir()
+        self.env['FLATPAK_SYSTEM_DIR'] = str(system)
+        # Use the actual mktemp for the generated manifest, not the directory stub.
+        (self.bin / 'mktemp').unlink()
+        self.run_script('build-aux/build-flatpak-ci.sh', self.manifest, 'broadcaster.flatpak', ARCH)
+        commands = self.commands()
+        builder = next(c for c in commands if c[0] == 'flatpak-builder')
+        self.assertFalse(any('--install-deps' in arg for arg in builder))
+        self.assertIn('--disable-rofiles-fuse', builder)
+        self.assertIn('--force-clean', builder)
+        self.assertIn('--repo=repo', builder)
+        self.assertEqual([c[1] for c in commands if c[0] == 'flatpak'], ['build-bundle'])
+        m = json.loads((self.root / 'generated.json').read_text())
+        self.assertTrue(m['modules'][-1]['run-tests'])
+        self.assertEqual(m['build-options']['env']['DISPLAY'], ':99')
+        self.assertEqual(m['build-options']['env']['DBUS_SESSION_BUS_ADDRESS'], 'unix:path=/fixture-bus')
+        self.assertIn('--socket=x11', m['build-options']['test-args'])
+        self.assertIn('--share=network', m['build-options']['test-args'])
+        self.assertFalse(list((self.root / 'build-aux').glob('flatpak-ci-generated-*')))
+        self.run_script('build-aux/build-flatpak-ci.sh', self.manifest, 'broadcaster.flatpak', ARCH, good=False)
+
+
+if __name__ == '__main__':
+    unittest.main()

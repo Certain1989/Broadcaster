@@ -6,6 +6,7 @@
 # and a fresh root-owned system installation matching the CI install path.
 # Do not exercise remote delta decompression with malformed inputs.
 set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../../build-aux/flatpak-ci-transactions.sh"
 [[ $(id -u) == 0 ]]
 arch=$(uname -m)
 [[ $arch == x86_64 || $arch == aarch64 ]]
@@ -90,11 +91,14 @@ run_transaction() {
   local extcommit
   extcommit=$(ostree --repo="$work/repo" rev-parse "$extref")
   local -a args=(--system --noninteractive -y)
-  if [[ $mode == guarded ]]; then args+=(--no-static-deltas); touch "$work/guard"; else rm -f "$work/guard"; fi
+  if [[ $mode == guarded ]]; then touch "$work/guard"; else rm -f "$work/guard"; fi
   : > "$work/requests"
-  case "$operation" in
-    install) timeout --kill-after=5s 90s flatpak install "${args[@]}" fixture "$ref" ;;
-    update) timeout --kill-after=5s 90s flatpak update "${args[@]}" "$ref" "$extref" ;;
+  case "$mode:$operation" in
+    guarded:install) flatpak_ci_install fixture "$ref" ;;
+    guarded:update) flatpak_ci_update "$ref" "$extref" ;;
+    control:install) timeout --kill-after=5s 90s flatpak install "${args[@]}" fixture "$ref" ;;
+    control:update) timeout --kill-after=5s 90s flatpak update "${args[@]}" "$ref" "$extref" ;;
+    *) exit 2 ;;
   esac
   [[ $(flatpak info --system --show-commit "$ref") == "$expected" ]]
   [[ $(flatpak info --system --show-commit "$extref") == "$extcommit" ]]

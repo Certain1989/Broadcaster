@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Broadcaster contributors
 # SPDX-License-Identifier: CC0-1.0
-name: OSTree remote delta exclusion probe
+name: OSTree CI construction and qualification
 
 on:
   pull_request:
@@ -8,68 +8,298 @@ on:
     paths:
       - '.github/workflows/ostree-source-probe.yml'
       - '.github/scripts/test-ostree-remote-deltas.sh'
+      - 'build-aux/*ostree-ci*.sh'
+      - 'build-aux/flatpak-ci-transactions.sh'
+      - 'build-aux/prepare-flatpak-runtime-ci.sh'
+      - 'build-aux/build-flatpak-ci.sh'
+  workflow_call:
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  abi:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+  source:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify the upstream release and signed source identity
+        id: provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir ostree-source-evidence
+          cd ostree-source-evidence
+          gh --version
+          timeout --kill-after=5s 120s gh release verify v2026.7 --repo ostreedev/ostree
+          timeout --kill-after=5s 120s curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 100 --max-filesize 50000000 --output libostree-2026.7.tar.xz https://github.com/ostreedev/ostree/releases/download/v2026.7/libostree-2026.7.tar.xz
+          printf '%s  %s\n' 43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c libostree-2026.7.tar.xz | sha256sum -c -
+          timeout --kill-after=5s 120s gh release verify-asset v2026.7 libostree-2026.7.tar.xz --repo ostreedev/ostree
+          git init -q source
+          timeout --kill-after=5s 90s git -C source fetch --depth=1 https://github.com/ostreedev/ostree.git refs/tags/v2026.7:refs/tags/v2026.7
+          test "$(git -C source rev-parse refs/tags/v2026.7)" = 1fafaf6b518fcdaa55d205b8bd30652ce56afe9d
+          test "$(git -C source rev-parse 'refs/tags/v2026.7^{commit}')" = 882a60eade8ede3e2978b7e7bf914c6fb6869ddc
+          printf '%s\n' 'walters@verbum.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOQkQHeKan3X+g1jILw4a3KtcfEIED0kByKGWookU7ev' > allowed-signers
+          # The fingerprint is also recorded on the earlier signed v2026.5 release.
+          cut -d' ' -f2- allowed-signers > signer.pub
+          ssh-keygen -lf signer.pub | grep -F 'SHA256:6EQswdUrLKN8cHF4bUbT7kQ5qvq2ZEyja/tgrRN1UwY'
+          git -C source -c gpg.ssh.allowedSignersFile="$PWD/allowed-signers" verify-tag v2026.7
+          git -C source ls-tree -r v2026.7 | grep '^160000 commit '
+          git -C source show v2026.7:.gitmodules
+          for entry in 'bsdiff https://github.com/mendsley/bsdiff.git b817e9491cf7b8699c8462ef9e2657ca4ccd7667' 'libglnx https://github.com/GNOME/libglnx.git b415d046880d585e5161bf230590543adeea4fe6'; do
+            read -r dir url revision <<< "$entry"
+            test "$(git -C source ls-tree v2026.7 "$dir" | awk '{print $3}')" = "$revision"
+            git init -q "$dir"
+            timeout --kill-after=5s 90s git -C "$dir" fetch --depth=1 "$url" "$revision"
+            test "$(git -C "$dir" rev-parse FETCH_HEAD)" = "$revision"
+          done
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+          # Inspect, but never execute, archive contents during provenance assessment.
+          python3 - <<'PY'
+          import hashlib, pathlib, subprocess, tarfile
+          expected = {}
+          for entry in subprocess.check_output(['git', '-C', 'source', 'ls-tree', '-rz', 'v2026.7']).split(b'\0'):
+              if not entry:
+                  continue
+              meta, path = entry.split(b'\t', 1)
+              mode, kind, oid = meta.split()
+              if kind == b'blob':
+                  expected[path.decode()] = (mode, oid)
+          for sub in ('bsdiff', 'libglnx'):
+              for entry in subprocess.check_output(['git', '-C', sub, 'ls-tree', '-rz', 'FETCH_HEAD']).split(b'\0'):
+                  if not entry:
+                      continue
+                  meta, path = entry.split(b'\t', 1)
+                  mode, kind, oid = meta.split()
+                  if kind == b'blob':
+                      expected[sub + '/' + path.decode()] = (mode, oid)
+          dereferenced = {
+              'tests/gpghome/pubring.gpg': ('trusted/pubring.gpg', 'tests/gpghome/trusted/pubring.gpg'),
+              'tests/ostree-grub-generator': ('../src/boot/grub2/ostree-grub-generator', 'src/boot/grub2/ostree-grub-generator'),
+              'tests/libtest-core.sh': ('kolainst/data-shared/libtest-core.sh', 'tests/kolainst/data-shared/libtest-core.sh'),
+          }
+          for link, (literal, target) in dereferenced.items():
+              raw = subprocess.check_output(['git', '-C', 'source', 'show', 'v2026.7:' + link])
+              if expected[link][0] != b'120000' or raw != literal.encode() or expected[target][0] not in (b'100644', b'100755'):
+                  raise SystemExit('Unexpected signed symlink target: ' + link)
+          seen, mapped, mismatched, extra = set(), set(), [], []
+          total = 0
+          with tarfile.open('libostree-2026.7.tar.xz', 'r:xz') as archive:
+              for member in archive:
+                  path = pathlib.PurePosixPath(member.name)
+                  if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] != 'libostree-2026.7':
+                      raise SystemExit('Unexpected archive path')
+                  name = '/'.join(path.parts[1:])
+                  if name in seen:
+                      raise SystemExit('Duplicate archive entry')
+                  seen.add(name)
+                  if member.isdir():
+                      continue
+                  if not member.isfile() and not member.issym():
+                      raise SystemExit('Unexpected archive entry type')
+                  if member.issym():
+                      target = pathlib.PurePosixPath(member.linkname)
+                      if target.is_absolute() or '..' in target.parts:
+                          raise SystemExit('Unreviewed archive symlink')
+                      data = member.linkname.encode()
+                  else:
+                      total += member.size
+                      if total > 250_000_000 or member.size > 25_000_000:
+                          raise SystemExit('Archive size bound exceeded')
+                      data = archive.extractfile(member).read()
+                  if name not in expected:
+                      extra.append(name)
+                      continue
+                  mode, oid = expected[name]
+                  if name in dereferenced and member.isfile():
+                      # Automake dist materializes these three test symlinks.
+                      mode, oid = expected[dereferenced[name][1]]
+                      if member.mode & 0o111:
+                          raise SystemExit('Unexpected executable mode for materialized test fixture')
+                      mode = b'100644'
+                  digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode()
+                  if digest != oid or (mode == b'120000') != member.issym() or (member.isfile() and (mode == b'100755') != bool(member.mode & 0o111)):
+                      mismatched.append(name)
+                      print('Difference:', name, 'git', mode.decode(), oid.decode(), 'archive', oct(member.mode), digest.decode(), 'type', member.type)
+                  else:
+                      mapped.add(name)
+          print('Mapped tracked files:', len(mapped), 'archive entries:', len(seen), 'uncompressed regular bytes:', total)
+          print('Different tracked files:', mismatched)
+          print('Tracked files absent from release:', sorted(expected.keys() - seen))
+          print('Non-top-level-git-tree entries (including generated and submodule files):', extra)
+          if mismatched or not mapped:
+              raise SystemExit('Tracked archive content requires review')
+          PY
+      - name: Retain verified official release archive for source inspection
+        if: success() && steps.provenance.outputs.verified == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ostree-ci-source-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ostree-source-evidence/libostree-2026.7.tar.xz
+          if-no-files-found: error
+          retention-days: 7
+
+  fedora:
+    needs: source
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
         include:
           - runner: ubuntu-24.04
             arch: x86_64
-            artifact: 17047060432
-            manifest: 6c849329c635fb914033dc7a3f3e97948771a8f9ddb220d20848a5ea9613062a
           - runner: ubuntu-24.04-arm
             arch: aarch64
-            artifact: 17046241702
-            manifest: fee79d3c33279b34a4040d45828003cc1bc6474dbef53e2453688c17048ad5e1
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
+    timeout-minutes: 20
     container:
       image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
     steps:
-      # One-off diagnostic: consume only the two immutable artifacts from
-      # successful construction run 49897749702, commit e2785f52c3ae95a5497ae963e7d99e36a7beb1b9.
+      - name: Inspect signed stable package and source recipe availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          [[ "$ID" == fedora && "$VERSION_ID" == 45 ]]
+          test "$(uname -m)" = '${{ matrix.arch }}'
+          dnf_args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
+          for repo in fedora updates; do
+            dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y --refresh install rpm-build cpio ca-certificates
+          timeout --kill-after=10s 90s dnf5 "${dnf_args[@]}" repoquery --available --latest-limit=1 --queryformat='%{name} %{evr} %{arch} %{sourcerpm} %{repoid}' ostree ostree-libs flatpak flatpak-builder
+          mkdir -p "$GITHUB_WORKSPACE/ostree-recipe-evidence"
+          cd "$GITHUB_WORKSPACE/ostree-recipe-evidence"
+          source_args=(--no-plugins --releasever=45 --repo=fedora-source,updates-source --best)
+          for repo in fedora-source updates-source; do
+            source_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 150s dnf5 "${source_args[@]}" download --srpm --destdir=. ostree
+          shopt -s nullglob
+          rpms=(ostree-*.src.rpm)
+          test "${#rpms[@]}" -eq 1
+          rpm -q fedora-gpg-keys
+          # Use the distribution keyring already populated by the signed DNF transaction.
+          rpm -ql fedora-gpg-keys | grep -F fedora-45
+          rpmkeys --checksig --verbose "${rpms[0]}" | tee signature.txt
+          grep -Ei 'signature.*4f50a6114cd5c6976a7f1179655a4b02f577861e: OK' signature.txt
+          printf '%s  %s\n' 4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785 "${rpms[0]}" | sha256sum -c -
+          rpm -qp --qf '%{NAME} %{EVR} %{ARCH}\n' "${rpms[0]}"
+          rpm -qp --requires "${rpms[0]}"
+          # Extract only after signature verification, without executing the spec or patches.
+          mkdir recipe
+          rpm2cpio "${rpms[0]}" | (cd recipe; cpio --extract --make-directories --no-absolute-filenames --quiet)
+          find recipe -maxdepth 1 -type f -printf '%f\n' | sort
+          cat recipe/ostree.spec
+          df -h .
+      - name: Download the same-run verified upstream source
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ostree-ci-source-${{ github.run_attempt }}
+          digest-mismatch: error
+          path: ostree-recipe-evidence/upstream
+      - name: Resolve signed Fedora build dependencies and construct RPMs without installing them
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE/ostree-recipe-evidence"
+          printf '%s  %s\n' 43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c upstream/libostree-2026.7.tar.xz | sha256sum -c -
+          printf '%s  %s\n' 4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785 ostree-2026.4-1.fc45.src.rpm | sha256sum -c -
+          test "$(find recipe -maxdepth 1 -type f | wc -l)" -eq 2
+          test -f recipe/ostree.spec
+          test -f recipe/libostree-2026.4.tar.xz
+          if grep -Eq '^Patch[0-9]*:' recipe/ostree.spec; then exit 1; fi
+          dnf_args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
+          for repo in fedora updates; do
+            dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y upgrade
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install dnf5-plugins gcc gcc-c++ which findutils diffutils patch tar xz shadow-utils util-linux time strace
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y builddep ./ostree-2026.4-1.fc45.src.rpm
+          rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > installed-build-dependencies.txt
+          useradd --create-home --home-dir /var/tmp/ostreebuild ostreebuild
+          top=/var/tmp/ostreebuild/rpmbuild
+          install -d -o ostreebuild -g ostreebuild "$top"/{SOURCES,SPECS}
+          sed -e 's/^Version: 2026\.4$/Version: 2026.7/' -e 's/^Release: %autorelease$/Release: 0.1.ci%{?dist}/' recipe/ostree.spec > "$top/SPECS/ostree.spec"
+          grep -Fx 'Version: 2026.7' "$top/SPECS/ostree.spec"
+          grep -Fx 'Release: 0.1.ci%{?dist}' "$top/SPECS/ostree.spec"
+          diff -u recipe/ostree.spec "$top/SPECS/ostree.spec" || test "$?" -eq 1
+          cp upstream/libostree-2026.7.tar.xz "$top/SOURCES/"
+          chown -R ostreebuild:ostreebuild "$top"
+          # The verified release includes both submodules, so autogen needs no source fetch.
+          df -h .
+          /usr/bin/time -v timeout --kill-after=15s 720s runuser -u ostreebuild -- env -i HOME=/var/tmp/ostreebuild PATH=/usr/bin:/bin LANG=C.UTF-8 strace -f -qq -e trace=network -o "$top/network.log" rpmbuild -ba --define "_topdir $top" "$top/SPECS/ostree.spec" 2>&1 | tee rpm-build.log
+          cp "$top/network.log" rpm-build-network.log
+          if grep -E 'socket\(AF_INET|sa_family=AF_INET' rpm-build-network.log; then
+            echo "Unexpected network operation during source construction" >&2; exit 1
+          fi
+          echo "BUILD_NETWORK_ORACLE: no IPv4 or IPv6 socket operations observed"
+          df -h .
+          mkdir built-rpms
+          find "$top/RPMS" -type f -name '*.rpm' -exec cp -t built-rpms -- {} +
+          shopt -s nullglob
+          built=(built-rpms/*.rpm)
+          test "${#built[@]}" -gt 0
+          for pkg in "${built[@]}"; do
+            rpm -qp --qf '%{NAME} %{EVR} %{ARCH}\n' "$pkg"
+          done
+          arch=$(uname -m)
+          test "${#built[@]}" -eq 9
+          (cd built-rpms; export LC_ALL=C; sha256sum -- *.rpm > SHA256SUMS)
+          printf '%s\n' "source=$GITHUB_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "arch=$arch" \
+            'upstream=43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c' \
+            'recipe=4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785' > built-rpms/PROVENANCE
+      - name: Retain exact-run architecture RPM set
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ostree-ci-rpms-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ostree-recipe-evidence/built-rpms/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Retain construction evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ostree-ci-construction-evidence-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: |
+            ostree-recipe-evidence/installed-build-dependencies.txt
+            ostree-recipe-evidence/rpm-build.log
+            ostree-recipe-evidence/rpm-build-network.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  abi:
+    needs: fedora
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    container:
+      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
+    steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ matrix.artifact }}
-          run-id: 49897749702
-          github-token: ${{ github.token }}
+          name: ostree-ci-rpms-${{ github.run_attempt }}-${{ matrix.arch }}
           digest-mismatch: error
-          path: candidate
-      - name: Verify the exact diagnostic RPM set and signed Fedora baseline
+          path: candidate/built-rpms
+      - name: Prepare signed Fedora baseline and capture old ABI
         shell: bash
         env:
           ARCH: ${{ matrix.arch }}
-          MANIFEST: ${{ matrix.manifest }}
         run: |
           set -euo pipefail
           source /etc/os-release
           [[ "$ID" == fedora && "$VERSION_ID" == 45 && "$(uname -m)" == "$ARCH" ]]
-          cd candidate/built-rpms
-          printf '%s  SHA256SUMS\n' "$MANIFEST" | sha256sum -c -
-          sha256sum --strict -c SHA256SUMS
-          test "$(find . -maxdepth 1 -type f -name '*.rpm' | wc -l)" -eq 9
-          test "$(wc -l < SHA256SUMS)" -eq 9
-          for pkg in *.rpm; do
-            test "$(rpm -qp --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$pkg")" = "2026.7-0.1.ci.fc45.$ARCH"
-          done
-          # A modified local package must fail the exact producer hash before installation.
-          scratch=$(mktemp -d)
-          base="ostree-2026.7-0.1.ci.fc45.$ARCH.rpm"
-          cp "$base" "$scratch/$base"
-          grep -F "  $base" SHA256SUMS > "$scratch/expected"
-          printf x >> "$scratch/$base"
-          if (cd "$scratch"; sha256sum --strict -c expected); then
-            echo 'ERROR: modified package passed producer digest'; exit 1
-          fi
-          rm -rf "$scratch"
-          echo 'NEGATIVE: modified RPM rejected by exact producer digest'
           dnf_args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
           for repo in fedora updates; do
             dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
@@ -84,34 +314,36 @@ jobs:
           readelf -d "$lib" | grep -F 'libostree-1.so.1'
           readelf --dyn-syms --wide "$lib" | awk '$7 != "UND" && $8 ~ /@+LIBOSTREE_/ {print $8}' | sort -u > "$GITHUB_WORKSPACE/old-symbols.txt"
           test -s "$GITHUB_WORKSPACE/old-symbols.txt"
-      - name: Install only verified local RPMs in a disposable diagnostic container
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: probe-source
+      - name: Verify the exact same-run package manifest and reject modified inputs
         shell: bash
-        env:
-          ARCH: ${{ matrix.arch }}
-          MANIFEST: ${{ matrix.manifest }}
         run: |
           set -euo pipefail
-          cd candidate/built-rpms
-          printf '%s  SHA256SUMS\n' "$MANIFEST" | sha256sum -c -
-          sha256sum --strict -c SHA256SUMS
-          mapfile -t installed < <(rpm -qa --qf '%{NAME}\n' | grep -E '^ostree($|-)' | sort)
-          printf '%s\n' "${installed[@]}"
-          local_rpms=()
-          for name in "${installed[@]}"; do
-            case "$name" in ostree|ostree-libs|ostree-tests|ostree-devel|ostree-grub2) ;; *) echo "Unexpected installed OSTree package: $name"; exit 1;; esac
-            pkg="./$name-2026.7-0.1.ci.fc45.$ARCH.rpm"
-            test -f "$pkg"
-            local_rpms+=("$pkg")
-          done
-          test "${#local_rpms[@]}" -ge 3
-          # No remote repositories in this transaction. Local trust is scoped to
-          # these exact hash-verified producer artifacts, not arbitrary RPMs.
-          timeout --kill-after=10s 120s dnf5 --no-plugins --disable-repo='*' --setopt=localpkg_gpgcheck=0 --best -y install "${local_rpms[@]}"
-          for name in "${installed[@]}"; do
-            test "$(rpm -q --qf '%{VERSION}-%{RELEASE}.%{ARCH}' "$name")" = "2026.7-0.1.ci.fc45.$ARCH"
-          done
-          rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E '^ostree($|[- ])' | sort
-          rpm -q --whatrequires 'libostree-1.so.1()(64bit)'
+          installer=probe-source/build-aux/install-ostree-ci-rpms.sh
+          bash "$installer" verify candidate/built-rpms
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          cp -a candidate/built-rpms "$scratch/tampered"
+          base="ostree-2026.7-0.1.ci.fc45.$(uname -m).rpm"
+          printf x >> "$scratch/tampered/$base"
+          if bash "$installer" verify "$scratch/tampered"; then exit 1; fi
+          echo 'NEGATIVE: modified RPM rejected'
+          cp -a candidate/built-rpms "$scratch/stale"
+          sed -i 's/^run=.*/run=0/' "$scratch/stale/PROVENANCE"
+          if bash "$installer" verify "$scratch/stale"; then exit 1; fi
+          echo 'NEGATIVE: stale producer run rejected'
+          cp -a candidate/built-rpms "$scratch/extra"
+          cp "$scratch/extra/$base" "$scratch/extra/unexpected.rpm"
+          if bash "$installer" verify "$scratch/extra"; then exit 1; fi
+          echo 'NEGATIVE: unexpected RPM rejected'
+      - name: Install verified RPMs and verify actual ABI and hardening
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash probe-source/build-aux/install-ostree-ci-rpms.sh install candidate/built-rpms
           lib=$(rpm -ql ostree-libs | grep -E '/libostree-1\.so\.1$')
           rpm -qf "$(readlink -f "$lib")"
           readelf -d "$lib" | grep -F 'libostree-1.so.1'
@@ -120,24 +352,56 @@ jobs:
           readelf --dyn-syms --wide "$lib" | awk '$7 != "UND" && $8 ~ /@+LIBOSTREE_/ {print $8}' | sort -u > "$GITHUB_WORKSPACE/new-symbols.txt"
           comm -23 "$GITHUB_WORKSPACE/old-symbols.txt" "$GITHUB_WORKSPACE/new-symbols.txt" | tee "$GITHUB_WORKSPACE/missing-symbols.txt"
           test ! -s "$GITHUB_WORKSPACE/missing-symbols.txt"
-          for executable in flatpak flatpak-builder ostree; do
-            test "$(command -v "$executable")" = "/usr/bin/$executable"
-            rpm -qf "/usr/bin/$executable"
-            ldd "/usr/bin/$executable" | tee "$GITHUB_WORKSPACE/$executable-linkage.txt"
-            ! grep -F 'not found' "$GITHUB_WORKSPACE/$executable-linkage.txt"
-            "$executable" --version
-          done
-          for executable in flatpak ostree; do
-            linked=$(awk '/libostree-1.so.1 =>/ {print $3}' "$GITHUB_WORKSPACE/$executable-linkage.txt")
-            test -n "$linked"
-            test "$(readlink -f "$linked")" = "$(readlink -f "$lib")"
-          done
           echo 'ABI: no missing versioned OSTree exports; actual Fedora client linkage verified'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-          path: probe-source
-      - name: Verify ordinary signed install and update exclude remote delta content
+      - name: Exercise upstream signed-pull and delta-signature tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Exact selectors and expected negative markers, never a zero-test pass.
+          useradd --create-home --home-dir /var/tmp/ostreetest ostreetest
+          mapfile -t helpers < <(rpm -ql ostree-tests | grep -E '/ostree-trivial-httpd$')
+          test "${#helpers[@]}" -eq 1
+          test -x "${helpers[0]}"
+          for testname in test-signed-pull.sh test-delta-sign.sh test-signed-pull-summary.sh test-pull-summary-sigs.sh test-delta.sh; do
+            mapfile -t files < <(rpm -ql ostree-tests | grep -E "/$testname$")
+            test "${#files[@]}" -eq 1
+            test -f "${files[0]}"
+            testdir=$(mktemp -d /var/tmp/ostree-test.XXXXXXXX)
+            chown ostreetest:ostreetest "$testdir"
+            (cd "$testdir"; timeout --kill-after=5s 90s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 OSTREE_HTTPD="${helpers[0]}" bash "${files[0]}") 2>&1 | tee "$GITHUB_WORKSPACE/$testname.log"
+            if grep -E '^(not ok|ok .*# SKIP|1\.\.0)' "$GITHUB_WORKSPACE/$testname.log"; then exit 1; fi
+            case "$testname" in
+              test-signed-pull.sh|test-signed-pull-summary.sh) count=20 ;;
+              test-delta-sign.sh) count=8 ;;
+              test-pull-summary-sigs.sh) count=11 ;;
+              test-delta.sh) count=16 ;;
+              *) exit 1 ;;
+            esac
+            grep -Fx "1..$count" "$GITHUB_WORKSPACE/$testname.log"
+            test "$(grep -c '^ok ' "$GITHUB_WORKSPACE/$testname.log")" -eq "$count"
+            case "$testname" in
+              test-signed-pull.sh)
+                grep -Fx 'ok pull failure without keys preloaded' "$GITHUB_WORKSPACE/$testname.log"
+                grep -Fx 'ok pull failure with incorrect key option' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-delta-sign.sh)
+                grep -Fx 'ok apply offline failed with signature verification forced and no key' "$GITHUB_WORKSPACE/$testname.log"
+                grep -Fx 'ok apply offline failed with dummy and bad key' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-signed-pull-summary.sh)
+                grep -E '^ok .*pull with missing summary fails$' "$GITHUB_WORKSPACE/$testname.log"
+                grep -E '^ok .*pull with invalid .*summary signature via metalink fails$' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-pull-summary-sigs.sh)
+                grep -Fx 'ok pull with missing summary fails' "$GITHUB_WORKSPACE/$testname.log"
+                grep -Fx 'ok pull with invalid summary gpg signature fails' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-delta.sh)
+                grep -Fx 'ok reject applying a delta to bare-split-xattrs' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+            esac
+          done
+      - name: Verify the shared guarded runtime transactions against signed deltas
         shell: bash
         run: |
           set -euo pipefail
@@ -152,10 +416,10 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ostree-delta-exclusion-evidence-${{ matrix.arch }}
+          name: ostree-ci-qualification-evidence-${{ github.run_attempt }}-${{ matrix.arch }}
           path: |
             *-symbols.txt
-            *-linkage.txt
             delta-oracle.log
+            test-*.sh.log
           if-no-files-found: warn
           retention-days: 7
