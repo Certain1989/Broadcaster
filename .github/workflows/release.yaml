@@ -137,7 +137,7 @@ jobs:
     container:
       # Pin the tested multi-arch bootstrap; signed distro updates below keep
       # the installed toolchain current without a custom builder image.
-      image: registry.opensuse.org/opensuse/tumbleweed:latest@sha256:c8b0b71a47e7626a48262a10cd5346c27f2d9becbe513e19f88a981e9e852b1f
+      image: registry.opensuse.org/opensuse/tumbleweed:latest@sha256:885994f318ace33485ef422ee501bdd5f768738bf7c9778e441f3c80590675d2
       options: --privileged
     strategy:
       fail-fast: false
