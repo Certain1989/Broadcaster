@@ -408,6 +408,7 @@ jobs:
           if PATH="$scratch/bin:$PATH" bash "$installer" verify candidate/built-rpms; then exit 1; fi
           echo 'NEGATIVE: wrong epoch query rejected'
       - name: Install verified RPMs and verify actual ABI and hardening
+        id: admitted-rpms
         shell: bash
         run: |
           set -euo pipefail
@@ -422,6 +423,7 @@ jobs:
           test ! -s "$GITHUB_WORKSPACE/missing-symbols.txt"
           echo 'ABI: no missing versioned OSTree exports; actual Fedora client linkage verified'
       - name: Exercise upstream signed-pull and delta-signature tests
+        if: ${{ !cancelled() && steps.admitted-rpms.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -470,21 +472,25 @@ jobs:
             esac
           done
       - name: Exercise upstream archive validation regressions from the patched RPM
+        if: ${{ !cancelled() && steps.admitted-rpms.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
           mapfile -t binaries < <(rpm -ql ostree-tests | grep -E '/test-basic-c$')
           test "${#binaries[@]}" = 1
           rpm -qf "${binaries[0]}"
+          testroot=$(dirname "${binaries[0]}")
+          test -f "$testroot/tests/libtest.sh"
           for selector in content-stream-parse-invalid-sizes content-stream-parse-truncated; do
             work=$(mktemp -d /var/tmp/ostree-archive-check-XXXXXXXX)
             chown ostreetest:ostreetest "$work"
-            (cd "$work"; timeout --kill-after=5s 60s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 "${binaries[0]}" -p "/$selector") 2>&1 | tee "$GITHUB_WORKSPACE/test-$selector.log"
+            (cd "$work"; timeout --kill-after=5s 60s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 G_TEST_SRCDIR="$testroot" G_TEST_BUILDDIR="$testroot" "${binaries[0]}" -p "/$selector") 2>&1 | tee "$GITHUB_WORKSPACE/test-$selector.log"
             grep -Fx "ok 1 /$selector" "$GITHUB_WORKSPACE/test-$selector.log"
             grep -Fx '1..1' "$GITHUB_WORKSPACE/test-$selector.log"
           done
           echo 'ARCHIVE_REGRESSION_ORACLE: both upstream parser regressions passed'
       - name: Verify the shared guarded runtime transactions against signed deltas
+        if: ${{ !cancelled() && steps.admitted-rpms.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
@@ -498,6 +504,7 @@ jobs:
           grep -Fx 'REMOTE_ADD_ORACLE: no delta content request' "$GITHUB_WORKSPACE/delta-oracle.log"
           grep -Fx 'AUTHENTICATOR_ORACLE: signed metadata refresh rejected before delta fetch or deployment' "$GITHUB_WORKSPACE/delta-oracle.log"
       - name: Verify native primary-first signed content recovery on loopback only
+        if: ${{ !cancelled() && steps.admitted-rpms.outcome == 'success' }}
         shell: bash
         run: |
           set -euo pipefail
