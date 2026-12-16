@@ -145,6 +145,7 @@ jobs:
           for mode in control guarded; do
             for operation in install update; do
               grep -Fx "DELTA_ORACLE: $mode $operation exact signed commit, expected request behavior" "$GITHUB_WORKSPACE/delta-oracle.log"
+              grep -Fx "RELATED_ORACLE: $mode $operation exact related signed commit" "$GITHUB_WORKSPACE/delta-oracle.log"
             done
           done
       - name: Retain diagnostic qualification evidence

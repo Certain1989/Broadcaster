@@ -26,7 +26,11 @@ gpg --batch --export "$key" > "$work/public-key.gpg"
 mkdir -p "$work/runtime/usr/share/fixture" "$work/runtime/files"
 app=org.example.BroadcasterDeltaFixture
 ref="runtime/$app/$arch/1"
-printf '[Runtime]\nname=%s\n' "$app" > "$work/runtime/metadata"
+ext="$app.Extension"
+extref="runtime/$ext/$arch/1"
+mkdir -p "$work/runtime/usr/extension" "$work/extension/usr/share/fixture" "$work/extension/files"
+printf '[Runtime]\nname=%s\n\n[Extension %s]\ndirectory=extension\nversion=1\n' "$app" "$ext" > "$work/runtime/metadata"
+printf '[Runtime]\nname=%s\n\n[ExtensionOf]\nref=%s\n' "$ext" "$ref" > "$work/extension/metadata"
 # Normal, small deterministic fixture data. No compression-bomb payload.
 python3 - "$work/runtime/usr/share/fixture" <<'PY'
 import pathlib, random, sys
@@ -38,6 +42,9 @@ export_version() {
   printf '%s\n' "$1" > "$work/runtime/usr/share/fixture/version"
   flatpak build-export --runtime --arch="$arch" --no-update-summary \
     --gpg-sign="$key" --gpg-homedir="$GNUPGHOME" "$work/repo" "$work/runtime" 1
+  printf 'related %s\n' "$1" > "$work/extension/usr/share/fixture/version"
+  flatpak build-export --runtime --arch="$arch" --no-update-summary \
+    --gpg-sign="$key" --gpg-homedir="$GNUPGHOME" "$work/repo" "$work/extension" 1
   flatpak build-update-repo --no-update-appstream --generate-static-deltas --static-delta-jobs=2 \
     --gpg-sign="$key" --gpg-homedir="$GNUPGHOME" "$work/repo"
   ostree --repo="$work/repo" rev-parse "$ref"
@@ -80,14 +87,18 @@ select_installation() {
 }
 run_transaction() {
   local mode=$1 operation=$2 expected=$3
-  local -a args=(--system --noninteractive -y --no-deps --no-related)
+  local extcommit
+  extcommit=$(ostree --repo="$work/repo" rev-parse "$extref")
+  local -a args=(--system --noninteractive -y)
   if [[ $mode == guarded ]]; then args+=(--no-static-deltas); touch "$work/guard"; else rm -f "$work/guard"; fi
   : > "$work/requests"
   case "$operation" in
     install) timeout --kill-after=5s 90s flatpak install "${args[@]}" fixture "$ref" ;;
-    update) timeout --kill-after=5s 90s flatpak update "${args[@]}" "$ref" ;;
+    update) timeout --kill-after=5s 90s flatpak update "${args[@]}" "$ref" "$extref" ;;
   esac
   [[ $(flatpak info --system --show-commit "$ref") == "$expected" ]]
+  [[ $(flatpak info --system --show-commit "$extref") == "$extcommit" ]]
+  printf 'RELATED_ORACLE: %s %s exact related signed commit\n' "$mode" "$operation"
   if [[ $mode == guarded ]]; then
     if grep -q '^/deltas/' "$work/requests"; then cat "$work/requests"; echo 'Unexpected delta content request' >&2; exit 1; fi
     grep -q '^/objects/' "$work/requests"
