@@ -27,6 +27,24 @@ categorically prevent Dependabot from proposing manifest changes. The
 review the actual upstream crate and bundled SQLite revision when updating,
 rather than assuming the system SQLite version applies.
 
+## Native CI build environment
+
+The Fedora 45 native candidate uses a common digest-pinned official Quay
+image and signed Fedora release/stable updates, with no Rawhide or testing
+repositories. The shared preparation script logs the installed RPM closure
+and toolchain; native compiler caches include the closure hash, compiler
+version and Cargo.lock. The RustSec scanner uses a reviewed, exact upstream
+cargo-audit version with its published lockfile. Review that pin during
+ordinary maintenance. Installed packages are security-current at build time,
+not frozen to the container digest; historical repository availability is
+limited and the resulting builds are not claimed bitwise reproducible.
+
+The temporary Tumbleweed Flatpak packaging route remains subject to all
+existing admission requirements. Do not select Fedora for packaging until
+both architectures meet those requirements, including OSTree >= 2026.7.
+See [maintenance monitoring](maintenance-automation.md) for registry checks
+and the supported-release successor qualification notice.
+
 ## Flatpak native component pins
 
 The manifest pins explicit Git commits for mpv, libass, libplacebo,

@@ -19,8 +19,12 @@ jobs:
         run: |
           python3 -m compileall -q tools/maintenance
           python3 -m unittest discover -s tools/maintenance -p 'test_*.py' -v
-      - name: Check shared Flatpak preparation shell syntax
-        run: bash -n build-aux/prepare-flatpak-ci.sh
+      - name: Check shared build preparation shell syntax
+        run: |
+          bash -n build-aux/prepare-flatpak-ci.sh
+          bash -n build-aux/prepare-fedora-ci.sh
+      - name: Require approved shared native and packaging image pins
+        run: python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, "tools/maintenance"); from container_pins import shared_pins; print(shared_pins(Path(".")))'
       - name: Require CI and release Flatpak bootstrap parity
         run: |
           python3 - <<'PY'
