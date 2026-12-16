@@ -56,3 +56,26 @@ class RemotePolicyTests(unittest.TestCase):
         self.assertTrue(POLICY.valid_ref('runtime/org.example.Runtime/x86_64/1', 'x86_64'))
         for ref in ('app/org.example.Authenticator/x86_64/autoinstall', 'runtime/org.example.Runtime/aarch64/1', '--appstream'):
             self.assertFalse(POLICY.valid_ref(ref, 'x86_64'))
+
+
+FLATHUB_SPEC = importlib.util.spec_from_file_location('flathub_policy', Path(__file__).resolve().parents[2] / 'build-aux/flatpak-ci-flathub.py')
+FLATHUB = importlib.util.module_from_spec(FLATHUB_SPEC)
+FLATHUB_SPEC.loader.exec_module(FLATHUB)
+
+
+class FlathubDescriptorTests(unittest.TestCase):
+    def test_exact_url_and_public_key_digest(self):
+        import base64
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'flathub.flatpakrepo'
+            key = b'synthetic-public-key-data'
+            key_b64 = base64.b64encode(key).decode()
+            digest = hashlib.sha256(key).hexdigest()
+            text = f'[Flatpak Repo]\nUrl={FLATHUB.URL}\nGPGKey={key_b64}\n'
+            path.write_text(text)
+            self.assertEqual(FLATHUB.descriptor_key(path, expected_digest=digest), key)
+            for changed in (text.replace(FLATHUB.URL, 'https://example.invalid/'),
+                            text.replace(key_b64, 'YWJj')):
+                path.write_text(changed)
+                with self.assertRaises(ValueError):
+                    FLATHUB.descriptor_key(path, expected_digest=digest)

@@ -67,7 +67,16 @@ import sys
 assert os.readlink('/proc/self/ns/net') != sys.argv[1]
 assert os.readlink('/proc/self/ns/pid') != sys.argv[2]
 lib = ctypes.CDLL(None, use_errno=True)
-assert lib.getppid() == -1 and ctypes.get_errno() == errno.EPERM
+seccomp = ctypes.CDLL('libseccomp.so.2')
+seccomp.seccomp_syscall_resolve_name.argtypes = [ctypes.c_char_p]
+nr = seccomp.seccomp_syscall_resolve_name(b'getppid')
+assert nr >= 0
+# getppid's libc wrapper assumes success and need not set errno. Use the
+# generic syscall wrapper to observe the kernel's actual denied result.
+lib.syscall.restype = ctypes.c_long
+ctypes.set_errno(0)
+result = lib.syscall(ctypes.c_long(nr))
+assert result == -1 and ctypes.get_errno() == errno.EPERM, (result, ctypes.get_errno())
 assert any(s.startswith('Seccomp:') and s.split()[-1] == '2' for s in open('/proc/self/status'))
 print('SANDBOX_ORACLE: distinct network/PID namespaces and enforced seccomp negative')
 PY

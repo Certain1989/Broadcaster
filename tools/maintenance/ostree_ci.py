@@ -115,6 +115,9 @@ def observe(stable, flatpak, builder, fetch=api):
         candidate = version(stable) >= (2026, 7)
         results.append(item('ostree-ci-fedora-floors', 'Fedora Flatpak tool security floors not met', not floors_ok,
                             f'Fedora Flatpak {flatpak}, Builder {builder}; minimum 1.18.6 and 1.4.12.'))
+        results.append(item('ostree-ci-flatpak-behavior', 'Review changed Flatpak or Builder behavior',
+                            flatpak != '1.18.6' or builder != '1.4.12',
+                            f'Observed Flatpak {flatpak}, Builder {builder}; exact behavior must be requalified after changes.'))
         results.append(item('ostree-ci-retirement', 'Review retiring local OSTree construction', candidate,
                             f'Fedora signed stable OSTree {stable}; version observation only; require full security/ABI and both-architecture qualification before retirement.'))
     except (ValueError, TypeError):

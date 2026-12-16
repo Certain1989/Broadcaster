@@ -27,7 +27,7 @@ class OSTreeCIObservation(unittest.TestCase):
     def test_healthy_observation_not_admission(self):
         result, unavailable = self.observe()
         self.assertFalse(unavailable)
-        self.assertEqual(len(result), 5)
+        self.assertEqual(len(result), 6)
         self.assertEqual(set(result.values()), {'pass'})
 
     def test_release_drift_and_retirement_distinct(self):
@@ -80,6 +80,10 @@ class OSTreeCIObservation(unittest.TestCase):
         result, unavailable = self.observe(flatpak='1.18.4')
         self.assertFalse(unavailable)
         self.assertEqual(result['ostree-ci-fedora-floors'], 'fail')
+        result, unavailable = self.observe(flatpak='1.18.8')
+        self.assertFalse(unavailable)
+        self.assertEqual(result['ostree-ci-fedora-floors'], 'pass')
+        self.assertEqual(result['ostree-ci-flatpak-behavior'], 'fail')
         result, unavailable = self.observe(builder='')
         self.assertTrue(unavailable)
         self.assertEqual(result['ostree-ci-fedora-floors'], 'fail')

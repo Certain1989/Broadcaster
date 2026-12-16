@@ -11,6 +11,7 @@ on:
       - 'build-aux/*ostree-ci*.sh'
       - 'build-aux/flatpak-ci-transactions.sh'
       - 'build-aux/flatpak-ci-transaction.py'
+      - 'build-aux/flatpak-ci-flathub.py'
       - 'build-aux/qualify-flatpak-sandbox.sh'
       - 'build-aux/prepare-fedora-flatpak-host.sh'
       - 'build-aux/prepare-flatpak-runtime-ci.sh'
@@ -162,8 +163,15 @@ jobs:
           print('Different tracked files:', mismatched)
           print('Tracked files absent from release:', sorted(expected.keys() - seen))
           print('Non-top-level-git-tree entries (including generated and submodule files):', extra)
-          if mismatched or not mapped:
+          # Review and pin omissions/generated paths together with a source refresh.
+          def path_digest(paths):
+              return hashlib.sha256(('\n'.join(sorted(paths)) + '\n').encode()).hexdigest()
+          if mismatched or len(mapped) != 613:
               raise SystemExit('Tracked archive content requires review')
+          if path_digest(expected.keys() - seen) != '87e92e225ac0c633133382ff991dc9b0a10250c55bf9eda7fab3ddd304b3b156':
+              raise SystemExit('Release omissions changed; review required')
+          if path_digest(extra) != 'ab7b52d47d38f1ceb98710eaf54610211d3ddb8625409bced989e78ea4c0bcf8':
+              raise SystemExit('Generated release paths changed; review required')
           PY
       - name: Retain verified official release archive for source inspection
         if: success() && steps.provenance.outputs.verified == 'true'
@@ -337,8 +345,8 @@ jobs:
             dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
           done
           timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y upgrade --refresh
-          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install flatpak flatpak-builder ostree ostree-libs ostree-tests binutils python3 python3-gobject-base diffutils findutils file gnupg2 attr fuse3 xz openssl curl which shadow-utils util-linux procps-ng git ca-certificates tar gzip
-          rpm -q flatpak flatpak-builder ostree ostree-libs ostree-tests
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install flatpak flatpak-libs flatpak-builder ostree ostree-libs ostree-tests binutils python3 python3-gobject-base diffutils findutils file gnupg2 attr fuse3 xz openssl curl which shadow-utils util-linux procps-ng git ca-certificates tar gzip
+          rpm -q flatpak flatpak-libs flatpak-builder ostree ostree-libs ostree-tests
           flatpak --version
           flatpak-builder --version
           ostree --version
@@ -381,6 +389,18 @@ jobs:
           rm "$scratch/missing/$base"
           if bash "$installer" verify "$scratch/missing"; then exit 1; fi
           echo 'NEGATIVE: missing RPM rejected'
+          # Exercise epoch-policy rejection with an altered query response only.
+          # Never use this wrapper for package installation.
+          mkdir "$scratch/bin"
+          cat > "$scratch/bin/rpm" <<'SH'
+          #!/bin/bash
+          set -euo pipefail
+          [[ $1 == -qp ]]
+          /usr/bin/rpm "$@" | sed 's/ 0:/ 1:/'
+          SH
+          chmod +x "$scratch/bin/rpm"
+          if PATH="$scratch/bin:$PATH" bash "$installer" verify candidate/built-rpms; then exit 1; fi
+          echo 'NEGATIVE: wrong epoch query rejected'
       - name: Install verified RPMs and verify actual ABI and hardening
         shell: bash
         run: |

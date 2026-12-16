@@ -45,18 +45,28 @@ jobs:
         run: python3 tools/maintenance/container_pins.py
 
   ostree:
-    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     container:
       image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
     steps:
       - name: Observe signed Fedora stable executable versions
         id: versions
+        env:
+          ARCH: ${{ matrix.arch }}
         shell: bash
         run: |
           set -euo pipefail
           source /etc/os-release
-          [[ $ID == fedora && $VERSION_ID == 45 ]]
+          [[ $ID == fedora && $VERSION_ID == 45 && $(uname -m) == "$ARCH" ]]
           args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
           for repo in fedora updates; do
             args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1"
@@ -78,13 +88,17 @@ jobs:
           FLATPAK_VERSION: ${{ steps.versions.outputs.flatpak }}
           BUILDER_VERSION: ${{ steps.versions.outputs.builder }}
         run: |
+          set -euo pipefail
+          result=0
           python3 tools/maintenance/ostree_ci.py --ostree "$OSTREE_VERSION" --flatpak "$FLATPAK_VERSION" \
-            --builder "$BUILDER_VERSION" --output ostree-ci-observations.json
+            --builder "$BUILDER_VERSION" --output ostree-ci-observations.json || result=$?
+          python3 -c 'import json; from pathlib import Path; p=Path("ostree-ci-observations.json"); d=json.loads(p.read_text()); [x.update(key=x["key"] + "-${{ matrix.arch }}".replace("_","-"), title=x["title"] + " (${{ matrix.arch }})") for x in d]; p.write_text(json.dumps(d)+"\n")'
+          exit "$result"
       - name: Retain bounded maintenance results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ostree-ci-observations
+          name: ostree-ci-observations-${{ matrix.arch }}
           path: ostree-ci-observations.json
           if-no-files-found: warn
           retention-days: 7
@@ -157,7 +171,7 @@ jobs:
         id: ostree-results
         continue-on-error: true
         with:
-          name: ostree-ci-observations
+          pattern: ostree-ci-observations-*
           digest-mismatch: error
           path: ostree-ci-observations
       - name: Report upstream OSTree/Flatpak observations or missing evidence
@@ -168,12 +182,15 @@ jobs:
           OSTREE_RESULT: ${{ needs.ostree.result }}
         run: |
           set -euo pipefail
-          if [[ "$DOWNLOAD_OUTCOME" == success && -s ostree-ci-observations/ostree-ci-observations.json ]]; then
-            python3 tools/maintenance/issue_sync.py --results ostree-ci-observations/ostree-ci-observations.json
-            status=pass
-          else
-            status=fail
-          fi
+          status=pass
+          for arch in x86_64 aarch64; do
+            result="ostree-ci-observations/ostree-ci-observations-$arch/ostree-ci-observations.json"
+            if [[ "$DOWNLOAD_OUTCOME" == success && -s "$result" ]]; then
+              python3 tools/maintenance/issue_sync.py --results "$result"
+            else
+              status=fail
+            fi
+          done
           python3 tools/maintenance/issue_sync.py --key ostree-ci-observations \
             --title 'OSTree CI maintenance observation unavailable' --status "$status" \
             --detail "Observation result $OSTREE_RESULT; inspect linked run. No automatic admission."

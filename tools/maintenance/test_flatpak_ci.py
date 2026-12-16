@@ -31,8 +31,15 @@ case "$name" in
   dbus-run-session) export DBUS_SESSION_BUS_ADDRESS=unix:path=/fixture-bus; shift; exec "$@" ;;
   xvfb-run) export DISPLAY=:99; shift; exec "$@" ;;
   flatpak-builder) for last in "$@"; do :; done; cp "$last" "$GENERATED_MANIFEST" ;;
+  curl) exit 0 ;;
   python3)
     case "$1" in
+      */flatpak-ci-flathub.py)
+        case "$2" in
+          descriptor) echo https://dl.flathub.org/repo/ ;;
+          keyring) printf '%064d\n' 0 ;;
+          *) exit 2 ;;
+        esac ;;
       */flatpak-ci-transaction.py) exit 0 ;;
       *) exec "$REAL_PYTHON" "$@" ;;
     esac ;;
@@ -47,7 +54,7 @@ class FlatpakCIContractTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.bin = self.root / 'bin'
         self.bin.mkdir()
-        for name in ('flatpak', 'ostree', 'id', 'mktemp', 'dbus-run-session', 'xvfb-run', 'flatpak-builder', 'python3'):
+        for name in ('flatpak', 'ostree', 'id', 'mktemp', 'dbus-run-session', 'xvfb-run', 'flatpak-builder', 'python3', 'curl'):
             p = self.bin / name
             p.write_text(FAKE)
             p.chmod(0o755)
@@ -56,8 +63,6 @@ class FlatpakCIContractTests(unittest.TestCase):
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.environ['PATH'],
                         COMMAND_LOG=str(self.log), TEST_ROOT=str(self.root),
                         REAL_PYTHON=shutil.which('python3'), FLATPAK_CI_REMOTE='flathub',
-                        FLATPAK_CI_REVIEWED_URL='https://example.invalid/repo',
-                        FLATPAK_CI_REVIEWED_KEYRING_SHA256='a' * 64,
                         GITHUB_ENV=str(self.root / 'env'), GITHUB_SHA='b' * 40,
                         GENERATED_MANIFEST=str(self.root / 'generated.json'))
         shutil.copytree(ROOT / 'build-aux', self.root / 'build-aux')

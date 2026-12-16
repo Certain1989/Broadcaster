@@ -17,7 +17,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Python syntax and offline positive/negative regression tests
         run: |
-          python3 -m compileall -q tools/maintenance build-aux/flatpak-ci-transaction.py
+          python3 -m compileall -q tools/maintenance build-aux/flatpak-ci-transaction.py build-aux/flatpak-ci-flathub.py
           python3 -m unittest discover -s tools/maintenance -p 'test_*.py' -v
       - name: Check shared build preparation shell syntax
         run: |

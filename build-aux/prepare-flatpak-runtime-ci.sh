@@ -29,12 +29,17 @@ platform="runtime/org.gnome.Platform/$arch/51"
 work=$(mktemp -d /var/tmp/broadcaster-flatpak-XXXXXXXX)
 export FLATPAK_SYSTEM_DIR="$work/installation"
 mkdir -p "$FLATPAK_SYSTEM_DIR"
-# Require a reviewed keyring and URL, never trust an arbitrary remote setup.
+# Import only the reviewed official key, using the reviewed stable URL.
+# Fetch metadata over HTTPS; do not apply arbitrary descriptor options.
+policy="$(dirname "${BASH_SOURCE[0]}")/flatpak-ci-flathub.py"
+timeout --kill-after=5s 60s curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
+  --connect-timeout 10 --max-time 45 --max-filesize 65536 --output "$work/flathub.flatpakrepo" https://dl.flathub.org/repo/flathub.flatpakrepo
 export FLATPAK_CI_REMOTE=flathub
-export FLATPAK_CI_REMOTE_URL="${FLATPAK_CI_REVIEWED_URL:?Reviewed Flathub URL required}"
-export FLATPAK_CI_KEYRING_SHA256="${FLATPAK_CI_REVIEWED_KEYRING_SHA256:?Reviewed Flathub keyring required}"
-timeout --kill-after=5s 90s flatpak remote-add --system flathub https://flathub.org/repo/flathub.flatpakrepo
-ostree --repo="$FLATPAK_SYSTEM_DIR/repo" config get 'remote "flathub".gpg-verify' | grep -Fx true
+FLATPAK_CI_REMOTE_URL=$(python3 "$policy" descriptor "$work/flathub.flatpakrepo" "$work/flathub.gpg")
+export FLATPAK_CI_REMOTE_URL
+timeout --kill-after=5s 90s flatpak remote-add --system --gpg-import="$work/flathub.gpg" flathub "$FLATPAK_CI_REMOTE_URL"
+FLATPAK_CI_KEYRING_SHA256=$(python3 "$policy" keyring "$FLATPAK_SYSTEM_DIR/repo/flathub.trustedkeys.gpg" "$work/flathub.gpg")
+export FLATPAK_CI_KEYRING_SHA256
 flatpak_ci_install flathub "$sdk" "$platform"
 # The SDK advertises the Rust extension's version. Mirror Builder's lookup
 # (specific group, then parent group, then runtime version), without invoking

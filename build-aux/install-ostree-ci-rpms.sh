@@ -70,3 +70,15 @@ done
 [[ $(flatpak --version) == 'Flatpak 1.18.6' ]]
 [[ $(flatpak-builder --version | sed 's/^flatpak-builder[- ]//') == 1.4.12 ]]
 [[ $(ostree --version | awk '/Version:/ {gsub(/[^0-9.]/,"",$2); print $2; exit}') == 2026.7 ]]
+# Verify the actual GI library uses the admitted OSTree and matches the CLI RPM.
+[[ $(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' flatpak-libs) == $(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' flatpak) ]]
+typelib=$(rpm -ql flatpak-libs | grep -E '/Flatpak-1\.0\.typelib$')
+rpm -qf "$typelib"
+flatlib=$(rpm -ql flatpak-libs | grep -E '/libflatpak\.so\.0$')
+rpm -qf "$(readlink -f "$flatlib")"
+linkage=$(ldd "$flatlib")
+printf '%s\n' "$linkage"
+if grep -F 'not found' <<< "$linkage"; then exit 1; fi
+linked=$(awk '/libostree-1.so.1 =>/ {print $3}' <<< "$linkage")
+[[ -n $linked && $(readlink -f "$linked") == "$(readlink -f "$lib")" ]]
+python3 -c 'import gi; gi.require_version("Flatpak", "1.0"); from gi.repository import Flatpak; print(Flatpak.Transaction.__gtype__)'
