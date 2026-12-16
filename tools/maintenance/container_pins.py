@@ -17,6 +17,7 @@ NATIVE = {"ci-fast.yaml": ("fast",),
           "epg-capacity.yaml": ("importer-capacity",),
           "rustsec-weekly.yml": ("rustsec",)}
 PACKAGING = ("ci.yaml", "release.yaml")
+OSTREE = {"ostree-source-probe.yml": ("fedora", "abi"), "container-pins.yml": ("ostree", "host-tools")}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REQUIRED = {"amd64", "arm64"}
 INDEX_TYPES = {"application/vnd.oci.image.index.v1+json",
@@ -49,6 +50,14 @@ def shared_pins(root):
     native = {job_pin(root, path, job, (FEDORA,))
               for path, jobs in NATIVE.items() for job in jobs}
     packaging = {job_pin(root, path, "flatpak", (FEDORA, BRIDGE)) for path in PACKAGING}
+    # Candidate producers/consumers and host observations must share the
+    # native Fedora pin whenever their workflows are present.
+    construction = set()
+    for path, jobs in OSTREE.items():
+        if (root / ".github/workflows" / path).exists():
+            construction.update(job_pin(root, path, job, (FEDORA,)) for job in jobs)
+    if construction - native:
+        raise ValueError("OSTree construction/monitor and native Fedora pins differ")
     if len(native) != 1 or len(packaging) != 1:
         raise ValueError("Native or CI/release packaging pins differ")
     native_pin, packaging_pin = next(iter(native)), next(iter(packaging))

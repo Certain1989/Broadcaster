@@ -57,6 +57,15 @@ class ContainerPinsTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pins.shared_pins(self.root)
 
+    def test_ostree_candidate_and_monitor_match_native(self):
+        for path, jobs in pins.OSTREE.items():
+            (self.workflows / path).write_text("jobs:\n" + "".join(
+                f"  {job}:\n    container:\n      image: {pins.FEDORA}@{OLD}\n" for job in jobs))
+        self.assertEqual(len(pins.shared_pins(self.root)), 2)
+        self.edit("ostree-source-probe.yml", OLD, NEW)
+        with self.assertRaises(ValueError):
+            pins.shared_pins(self.root)
+
     def test_packaging_mismatch(self):
         self.edit("release.yaml", pins.BRIDGE + "@" + OLD, pins.BRIDGE + "@" + NEW)
         with self.assertRaises(ValueError):
