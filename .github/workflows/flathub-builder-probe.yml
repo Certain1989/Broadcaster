@@ -1,0 +1,131 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+
+name: Flathub builder admission probe
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/flathub-builder-probe.yml'
+permissions: {}
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      index: ${{ steps.registry.outputs.index }}
+      amd64: ${{ steps.registry.outputs.amd64 }}
+      arm64: ${{ steps.registry.outputs.arm64 }}
+    steps:
+      - name: Resolve official multiarchitecture index
+        id: registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/flathub-infra/flatpak-github-actions:gnome-51
+          timeout 90s docker buildx imagetools inspect "$image" > "$RUNNER_TEMP/index-info"
+          cat "$RUNNER_TEMP/index-info"
+          index=$(awk '$1 == "Digest:" {print $2; exit}' "$RUNNER_TEMP/index-info")
+          [[ "$index" =~ ^sha256:[0-9a-f]{64}$ ]]
+          pinned="${image}@${index}"
+          timeout 90s docker buildx imagetools inspect --raw "$pinned" > "$RUNNER_TEMP/index.json"
+          python3 - "$index" "$RUNNER_TEMP/index.json" "$GITHUB_OUTPUT" <<'PY'
+          import hashlib, json, pathlib, re, sys
+          digest, path, output = sys.argv[1:]
+          raw = pathlib.Path(path).read_bytes()
+          assert any("sha256:" + hashlib.sha256(x).hexdigest() == digest for x in (raw, raw.removesuffix(b"\n"))), "index digest mismatch"
+          document = json.loads(raw)
+          print(json.dumps(document, indent=2))
+          assert document["mediaType"] in ("application/vnd.oci.image.index.v1+json", "application/vnd.docker.distribution.manifest.list.v2+json")
+          children = {}
+          for arch in ("amd64", "arm64"):
+              matches = [d["digest"] for d in document["manifests"] if d.get("platform", {}).get("os") == "linux" and d.get("platform", {}).get("architecture") == arch]
+              assert len(matches) == 1 and re.fullmatch(r"sha256:[0-9a-f]{64}", matches[0]), (arch, matches)
+              children[arch] = matches[0]
+          assert len(set(children.values())) == 2
+          with open(output, "a") as out:
+              print("index=" + digest, file=out)
+              for arch, child in children.items():
+                  print(arch + "=" + child, file=out)
+          PY
+  inspect:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+            child: ${{ needs.resolve.outputs.amd64 }}
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            child: ${{ needs.resolve.outputs.arm64 }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    env:
+      ARCH: ${{ matrix.arch }}
+      CHILD: ${{ matrix.child }}
+      INDEX: ${{ needs.resolve.outputs.index }}
+    steps:
+      - name: Verify native image and effective tool versions
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=ghcr.io/flathub-infra/flatpak-github-actions
+          [[ "$INDEX" =~ ^sha256:[0-9a-f]{64}$ && "$CHILD" =~ ^sha256:[0-9a-f]{64}$ ]]
+          timeout 90s docker buildx imagetools inspect --raw "$image@$CHILD" > "$RUNNER_TEMP/child.json"
+          config=$(python3 - "$CHILD" "$RUNNER_TEMP/child.json" <<'PY'
+          import hashlib, json, pathlib, re, sys
+          digest, path = sys.argv[1:]
+          raw = pathlib.Path(path).read_bytes()
+          assert any("sha256:" + hashlib.sha256(x).hexdigest() == digest for x in (raw, raw.removesuffix(b"\n"))), "child digest mismatch"
+          document = json.loads(raw)
+          print(json.dumps(document, indent=2), file=sys.stderr)
+          config = document["config"]["digest"]
+          assert re.fullmatch(r"sha256:[0-9a-f]{64}", config)
+          print(config)
+          PY
+          )
+          df -h /
+          timeout --kill-after=10s 600s docker pull --platform "linux/$ARCH" "$image@$CHILD"
+          test "$(docker image inspect --format '{{.Id}}' "$image@$CHILD")" = "$config"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image@$CHILD")" = "linux/$ARCH"
+          docker image inspect --format '{{json .Config.Labels}}' "$image@$CHILD"
+          docker image inspect --format '{{.Created}} {{json .RootFS.Layers}}' "$image@$CHILD"
+          echo "Index $INDEX; child $CHILD; config $config"
+          # Inspect unadmitted tools without credentials, network, host mounts or elevated privileges.
+          timeout --kill-after=10s 90s docker run --rm -i --network none --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/bash "$image@$CHILD" -s <<'SH'
+          set -euo pipefail
+          cat /etc/os-release
+          printf 'PATH=%s\nLD_LIBRARY_PATH=%s\n' "$PATH" "${LD_LIBRARY_PATH:-}"
+          for tool in flatpak flatpak-builder ostree bwrap xdg-dbus-proxy git tar gzip python3 Xvfb xvfb-run xauth dbus-daemon dbus-run-session ffmpeg openssl; do
+            echo "=== $tool ==="
+            type -a "$tool" || continue
+            resolved=$(command -v "$tool")
+            readlink -f "$resolved"
+            if [[ "$tool" == flatpak || "$tool" == flatpak-builder || "$tool" == ostree || "$tool" == bwrap || "$tool" == xdg-dbus-proxy ]]; then
+              ldd "$resolved" || true
+            fi
+          done
+          for prefix in /app /usr; do
+            for tool in flatpak flatpak-builder ostree; do
+              if [[ -x "$prefix/bin/$tool" ]]; then
+                echo "=== $prefix/bin/$tool ==="
+                "$prefix/bin/$tool" --version
+                ldd "$prefix/bin/$tool" || true
+              fi
+            done
+          done
+          find /app /usr -name flatpak-validate-icon -o -name flatpak-portal -o -name flatpak-system-helper -o -name 'libostree-1.so*' -o -name 'libflatpak.so*' -o -name 'libseccomp.so*'
+          flatpak --version
+          flatpak-builder --version
+          ostree --version
+          at_least() {
+            [[ "$2" =~ ^[0-9]+(\.[0-9]+)+$ ]] && test "$(printf '%s\n' "$1" "$2" | sort -V | head -n1)" = "$1"
+          }
+          status=0
+          at_least 1.18.6 "$(flatpak --version | awk '{print $NF}')" || { echo 'FAIL: effective Flatpak below 1.18.6 or unknown'; status=1; }
+          at_least 1.4.12 "$(flatpak-builder --version | sed 's/^flatpak-builder[- ]//')" || { echo 'FAIL: effective Builder below 1.4.12 or unknown'; status=1; }
+          at_least 2026.7 "$(ostree --version | awk '/Version:/ {gsub(/[^0-9.]/,"",$2); print $2; exit}')" || { echo 'FAIL: effective OSTree below 2026.7 or unknown'; status=1; }
+          exit "$status"
+          SH
