@@ -42,8 +42,11 @@ class ContainerPinsTests(unittest.TestCase):
             for job in jobs:
                 text += f"  {job}:\n    container:\n      image: {pins.FEDORA}@{OLD}\n"
             if path in pins.PACKAGING:
-                text += f"  flatpak:\n    container:\n      image: {pins.BRIDGE}@{OLD}\n"
+                text += f"  flatpak:\n    container:\n      image: {pins.FEDORA}@{OLD}\n"
             (self.workflows / path).write_text(text)
+        for path, jobs in pins.OSTREE.items():
+            (self.workflows / path).write_text("jobs:\n" + "".join(
+                f"  {job}:\n    container:\n      image: {pins.FEDORA}@{OLD}\n" for job in jobs))
         self.addCleanup(patch.stopall)
         patch.object(pins, "lifecycle", return_value=0).start()
 
@@ -52,7 +55,7 @@ class ContainerPinsTests(unittest.TestCase):
         file.write_text(file.read_text().replace(old, new))
 
     def test_shared_pins_and_native_mismatch(self):
-        self.assertEqual(len(pins.shared_pins(self.root)), 2)
+        self.assertEqual(len(pins.shared_pins(self.root)), 1)
         self.edit("ci-fast.yaml", OLD, NEW)
         with self.assertRaises(ValueError):
             pins.shared_pins(self.root)
@@ -61,20 +64,26 @@ class ContainerPinsTests(unittest.TestCase):
         for path, jobs in pins.OSTREE.items():
             (self.workflows / path).write_text("jobs:\n" + "".join(
                 f"  {job}:\n    container:\n      image: {pins.FEDORA}@{OLD}\n" for job in jobs))
-        self.assertEqual(len(pins.shared_pins(self.root)), 2)
-        self.edit("ostree-source-probe.yml", OLD, NEW)
+        self.assertEqual(len(pins.shared_pins(self.root)), 1)
+        self.edit("ostree-ci.yml", OLD, NEW)
         with self.assertRaises(ValueError):
             pins.shared_pins(self.root)
 
     def test_packaging_mismatch(self):
-        self.edit("release.yaml", pins.BRIDGE + "@" + OLD, pins.BRIDGE + "@" + NEW)
+        self.edit("release.yaml", pins.FEDORA + "@" + OLD, pins.FEDORA + "@" + NEW)
         with self.assertRaises(ValueError):
             pins.shared_pins(self.root)
 
-    def test_shared_fedora_packaging_pin(self):
-        for path in pins.PACKAGING:
-            self.edit(path, pins.BRIDGE, pins.FEDORA)
-        self.assertEqual(pins.shared_pins(self.root), [pins.FEDORA + "@" + OLD])
+    def test_missing_qualification_workflow_rejected(self):
+        (self.workflows / "ostree-ci.yml").unlink()
+        with self.assertRaises(OSError):
+            pins.shared_pins(self.root)
+
+    def test_rolling_packaging_rejected(self):
+        self.edit("ci.yaml", pins.FEDORA + "@" + OLD,
+                  "registry.opensuse.org/opensuse/tumbleweed:latest@" + OLD)
+        with self.assertRaises(ValueError):
+            pins.shared_pins(self.root)
 
     def test_reject_unpinned_or_unapproved(self):
         for invalid in (pins.FEDORA, "quay.io/other/fedora:45@" + OLD,

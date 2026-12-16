@@ -16,8 +16,7 @@ for repo in fedora updates; do
 done
 packages=(flatpak flatpak-libs flatpak-builder ostree ostree-libs bubblewrap glycin-loaders glycin-libs gdk-pixbuf2
           python3-gobject-base dbus-daemon dbus-tools xorg-x11-server-Xvfb xorg-x11-xauth python3 ccache
-          git ca-certificates tar gzip binutils which findutils diffutils curl gnupg2)
-if [[ $profile == devel ]]; then packages+=(ffmpeg-free openssl); fi
+          git ca-certificates tar gzip binutils which findutils diffutils curl gnupg2 ffmpeg-free openssl)
 timeout --kill-after=10s 600s dnf5 "${args[@]}" -y upgrade --refresh
 timeout --kill-after=10s 600s dnf5 "${args[@]}" -y install "${packages[@]}"
 rpm -q "${packages[@]}"
@@ -26,10 +25,9 @@ for command in flatpak flatpak-builder ostree bwrap xvfb-run Xvfb python3 dbus-d
 done
 dbus-run-session -- true
 xvfb-run -a true
-if [[ $profile == devel ]]; then
-  ffmpeg -version
-  openssl version
-  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests/player python3 - <<'PY'
+ffmpeg -version
+openssl version
+PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=tests/player python3 - <<'PY'
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from mpv_http_probe import make_segment, hls_fixture_present
@@ -40,4 +38,3 @@ with TemporaryDirectory(prefix="broadcaster-fixtures-") as directory:
     make_certificate(folder)
 print("Required HLS and TLS fixture generation passed")
 PY
-fi

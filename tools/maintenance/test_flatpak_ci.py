@@ -120,6 +120,40 @@ class FlatpakCIContractTests(unittest.TestCase):
         self.assertFalse(any('beta' in arg for c in self.commands() if c[0] == 'python3' and c[1].endswith('/flatpak-ci-transaction.py') for arg in c[2:]))
         self.assertFalse((self.root / 'env').exists())
 
+    def test_preparation_fails_closed_before_remote_operations(self):
+        # Execute the real shared gate with disposable stage/identity stubs.
+        git = self.bin / 'git'
+        git.write_text('#!/bin/sh\ncase "$1" in config) exit 0 ;; rev-parse) echo "$TEST_CHECKOUT_SHA" ;; *) exit 2 ;; esac\n')
+        git.chmod(0o755)
+        stage_log = self.root / 'stages'
+        rpm_dir = self.root / 'rpms'
+        rpm_dir.mkdir()
+        self.env.update(GITHUB_WORKSPACE=str(self.root), ARCH=ARCH,
+                        RPM_DIR=str(rpm_dir), TEST_CHECKOUT_SHA=self.env['GITHUB_SHA'],
+                        STAGE_LOG=str(stage_log))
+        stages = ['prepare-fedora-flatpak-host.sh', 'install-ostree-ci-rpms.sh',
+                  'qualify-flatpak-sandbox.sh', 'prepare-flatpak-runtime-ci.sh']
+        for name in stages:
+            (self.root / 'build-aux' / name).write_text(
+                '#!/bin/sh\nname=${0##*/}\necho "$name" >> "$STAGE_LOG"\n[ "$name" != "${FAIL_STAGE:-}" ]\n')
+        for profile in ('devel', 'production'):
+            stage_log.write_text('')
+            self.run_script('build-aux/prepare-flatpak-ci.sh', profile)
+            self.assertEqual(stage_log.read_text().splitlines(), stages)
+        for fail in stages[:-1]:
+            stage_log.write_text('')
+            self.env['FAIL_STAGE'] = fail
+            self.run_script('build-aux/prepare-flatpak-ci.sh', 'devel', good=False)
+            self.assertEqual(stage_log.read_text().splitlines(), stages[:stages.index(fail) + 1])
+        self.env.pop('FAIL_STAGE')
+        for key, wrong in [('ARCH', 'wrong'), ('TEST_CHECKOUT_SHA', 'a' * 40)]:
+            saved = self.env[key]
+            self.env[key] = wrong
+            stage_log.write_text('')
+            self.run_script('build-aux/prepare-flatpak-ci.sh', 'production', good=False)
+            self.assertEqual(stage_log.read_text(), '')
+            self.env[key] = saved
+
     def test_direct_builder_preserves_tests_and_never_installs_dependencies(self):
         # The real script requires a fresh installation and fresh builder paths.
         system = self.root / 'system'

@@ -8,7 +8,6 @@ import subprocess
 from pathlib import Path
 
 FEDORA = "quay.io/fedora/fedora:45"
-BRIDGE = "registry.opensuse.org/opensuse/tumbleweed:latest"
 # Fedora release-common 45-14, 2026-10-23: date matches official schedule.
 FEDORA_EOL = dt.date(2027, 12, 8)
 NATIVE = {"ci-fast.yaml": ("fast",),
@@ -17,7 +16,7 @@ NATIVE = {"ci-fast.yaml": ("fast",),
           "epg-capacity.yaml": ("importer-capacity",),
           "rustsec-weekly.yml": ("rustsec",)}
 PACKAGING = ("ci.yaml", "release.yaml")
-OSTREE = {"ostree-source-probe.yml": ("fedora", "abi", "sandbox"), "container-pins.yml": ("ostree", "host-tools")}
+OSTREE = {"ostree-ci.yml": ("fedora", "abi"), "container-pins.yml": ("ostree",)}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REQUIRED = {"amd64", "arm64"}
 INDEX_TYPES = {"application/vnd.oci.image.index.v1+json",
@@ -49,21 +48,12 @@ def job_pin(root, path, job, allowed):
 def shared_pins(root):
     native = {job_pin(root, path, job, (FEDORA,))
               for path, jobs in NATIVE.items() for job in jobs}
-    packaging = {job_pin(root, path, "flatpak", (FEDORA, BRIDGE)) for path in PACKAGING}
-    # Candidate producers/consumers and host observations must share the
-    # native Fedora pin whenever their workflows are present.
-    construction = set()
-    for path, jobs in OSTREE.items():
-        if (root / ".github/workflows" / path).exists():
-            construction.update(job_pin(root, path, job, (FEDORA,)) for job in jobs)
-    if construction - native:
-        raise ValueError("OSTree construction/monitor and native Fedora pins differ")
-    if len(native) != 1 or len(packaging) != 1:
-        raise ValueError("Native or CI/release packaging pins differ")
-    native_pin, packaging_pin = next(iter(native)), next(iter(packaging))
-    if packaging_pin.startswith(FEDORA + "@") and packaging_pin != native_pin:
-        raise ValueError("Fedora native and packaging pins differ")
-    return sorted(native | packaging)
+    packaging = {job_pin(root, path, "flatpak", (FEDORA,)) for path in PACKAGING}
+    construction = {job_pin(root, path, job, (FEDORA,))
+                    for path, jobs in OSTREE.items() for job in jobs}
+    if len(native | packaging | construction) != 1:
+        raise ValueError("Native, packaging and OSTree construction/monitor pins differ")
+    return sorted(native | packaging | construction)
 
 
 def inspect(ref):

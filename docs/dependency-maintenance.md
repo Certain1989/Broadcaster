@@ -39,11 +39,20 @@ ordinary maintenance. Installed packages are security-current at build time,
 not frozen to the container digest; historical repository availability is
 limited and the resulting builds are not claimed bitwise reproducible.
 
-The temporary Tumbleweed Flatpak packaging route remains subject to all
-existing admission requirements. Do not select Fedora for packaging until
-both architectures meet those requirements, including OSTree >= 2026.7.
-See [maintenance monitoring](maintenance-automation.md) for registry checks
-and the supported-release successor qualification notice.
+Flatpak CI and release use the same Fedora image and signed stable package
+closure. The shared OSTree workflow verifies the immutable upstream release,
+signed tag, source archive and signed Fedora source RPM, constructs unmodified
+OSTree 2026.7 using Fedora's recipe, and qualifies both native architectures.
+Each packaging job verifies its exact run/attempt/source/architecture RPM
+artifact and installs only the verified local package set, then exercises the
+real sandbox validator. The restricted libflatpak transaction helper pins the
+official stable Flathub key and URL, forbids additional remotes/authentication,
+and disables static deltas. The direct Builder route does not implicitly
+install dependencies. GHSA-7cgc-gp99-6jmm remains unresolved upstream; do not
+use unrestricted remote Flatpak/OSTree transactions or unreviewed host versions.
+Keep GNOME 51 and actual SDK/runtime/extension commits in build evidence.
+See [maintenance monitoring](maintenance-automation.md) for registry checks,
+reviewed source and recipe refresh, advisory drift and retirement criteria.
 
 ## Flatpak native component pins
 

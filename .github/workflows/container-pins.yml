@@ -19,7 +19,15 @@ on:
       - 'tools/maintenance/test_container_pins.py'
       - 'tools/maintenance/ostree_ci.py'
       - 'tools/maintenance/test_ostree_ci.py'
-      - '.github/workflows/ostree-source-probe.yml'
+      - '.github/workflows/ostree-ci.yml'
+      - 'build-aux/prepare-flatpak-ci.sh'
+      - 'build-aux/prepare-flatpak-runtime-ci.sh'
+      - 'build-aux/flatpak-ci-*.py'
+      - 'build-aux/flatpak-ci-transactions.sh'
+      - 'build-aux/qualify-flatpak-sandbox.sh'
+      - 'build-aux/build-flatpak-ci.sh'
+      - 'build-aux/test-flatpak-package.sh'
+      - '.github/scripts/test-ostree-remote-deltas.sh'
       - 'build-aux/install-ostree-ci-rpms.sh'
       - 'build-aux/prepare-fedora-flatpak-host.sh'
 
@@ -102,48 +110,6 @@ jobs:
           path: ostree-ci-observations.json
           if-no-files-found: warn
           retention-days: 7
-
-  # Bounded nonprivileged host prerequisite probe; no SDK or app downloads.
-  # The real sandbox oracle is a separate admission/packaging gate.
-  host-tools:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 10
-    container:
-      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
-    steps:
-      - name: Install signed checkout prerequisites
-        run: >-
-          timeout --kill-after=10s 240s dnf5 --no-plugins --releasever=45 --repo=fedora,updates --best
-          --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
-          --setopt=fedora.pkg_gpgcheck=1 --setopt=updates.pkg_gpgcheck=1
-          --setopt=fedora.sslverify=1 --setopt=updates.sslverify=1
-          --setopt=fedora.timeout=30 --setopt=updates.timeout=30
-          -y --refresh install git ca-certificates tar gzip
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Qualify signed host package availability and real fixture generators
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          set -euo pipefail
-          [[ $(uname -m) == "$ARCH" ]]
-          bash build-aux/prepare-fedora-flatpak-host.sh devel
-          validator=$(rpm -ql flatpak | grep '/flatpak-validate-icon$')
-          test -x "$validator"
-          rpm -qf "$validator"
-          bwrap --version
-          rpm -qf "$(command -v bwrap)"
-          echo 'HOST_PREREQUISITES: signed packages, D-Bus/Xvfb and HLS/TLS fixture generation passed; sandbox execution pending admission'
 
   report:
     needs: [check, ostree]

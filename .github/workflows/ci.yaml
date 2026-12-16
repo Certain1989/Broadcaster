@@ -1087,13 +1087,20 @@ jobs:
           ps -eo pid,etime,stat,comm | head -n 40 || true
 
 
+  ostree:
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'))
+    uses: ./.github/workflows/ostree-ci.yml
+    permissions:
+      contents: read
+
   flatpak:
+    needs: ostree
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')) && needs.ostree.result == 'success'
     name: "Flatpak"
     timeout-minutes: 45
     container:
-      # Pin the tested multi-arch bootstrap; signed distro updates below keep
-      # the installed toolchain current without a custom builder image.
-      image: registry.opensuse.org/opensuse/tumbleweed:latest@sha256:885994f318ace33485ef422ee501bdd5f768738bf7c9778e441f3c80590675d2
+      # Same official immutable Fedora image as native and RPM construction.
+      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
       options: --privileged
     strategy:
       matrix:
@@ -1105,48 +1112,32 @@ jobs:
       fail-fast: false
     runs-on: ${{ matrix.variant.runner }}
     steps:
-      - name: Update signed distribution packages and install build tools
-        shell: bash
-        run: |
-          set -euo pipefail
-          zypper --non-interactive refresh
-          zypper --non-interactive dup
-          # Resolve the full toolchain in one transaction (BusyBox providers
-          # selected by a smaller install can conflict with xvfb-run).
-          zypper --non-interactive install --no-recommends flatpak flatpak-builder libostree libostree-1-1 xorg-x11-server-Xvfb xvfb-run xorg-x11-xauth ccache git python3 dbus-1 dbus-1-daemon glycin-loaders ca-certificates tar gzip
+      - name: Install signed checkout prerequisites
+        run: >-
+          timeout --kill-after=10s 240s dnf5 --no-plugins --releasever=45 --repo=fedora,updates --best
+          --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
+          --setopt=fedora.pkg_gpgcheck=1 --setopt=updates.pkg_gpgcheck=1
+          --setopt=fedora.sslverify=1 --setopt=updates.sslverify=1
+          --setopt=fedora.timeout=30 --setopt=updates.timeout=30
+          -y --refresh install git ca-certificates tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ostree-ci-rpms-${{ github.run_attempt }}-${{ matrix.variant.arch }}
+          digest-mismatch: error
+          path: ${{ runner.temp }}/ostree-ci-rpms
       - name: Prepare and verify Flatpak build environment
         shell: bash
+        env:
+          RPM_DIR: ${{ runner.temp }}/ostree-ci-rpms
+          ARCH: ${{ matrix.variant.arch }}
         run: bash build-aux/prepare-flatpak-ci.sh devel
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6
-        with:
-          bundle: broadcaster.flatpak
-          manifest-path: build-aux/io.github.Certain1989.Broadcaster.Devel.json
-          run-tests: true
-          arch: ${{ matrix.variant.arch }}
-          verbose: true
-          # Fresh installation on both architectures; no stale builder state.
-          cache: false
-          # Checkpoint PR and manually dispatched builds remain downloadable;
-          # main push builds do not duplicate already published release bundles.
-          upload-artifact: ${{ github.event_name != 'push' }}
-      - name: Probe packaged mpv 0.42 HTTP playback and forwarded headers
-        run: |
-          set -eu
-          test -x flatpak_app/files/bin/mpv
-          wrapper=$(mktemp)
-          trap 'rm -f "$wrapper"' EXIT
-          cat > "$wrapper" <<'SH'
-          #!/bin/sh
-          exec flatpak build --share=network flatpak_app mpv "$@"
-          SH
-          chmod +x "$wrapper"
-          python3 -m unittest discover -s tests/player -p 'test_mpv_*.py'
-          python3 tests/player/mpv_http_probe.py --mpv "$wrapper" --expect-version 0.42 --require-hls
-          python3 tests/player/mpv_tls_probe.py --mpv "$wrapper" --expect-version 0.42
-          python3 tests/player/mpv_luajit_probe.py --build-root flatpak_app --expect-version 0.42
+      - name: Build development Flatpak with packaged tests
+        run: bash build-aux/build-flatpak-ci.sh build-aux/io.github.Certain1989.Broadcaster.Devel.json broadcaster.flatpak ${{ matrix.variant.arch }}
+      - name: Probe packaged mpv HTTP/HLS/TLS/LuaJIT and local bundle integrity
+        run: bash build-aux/test-flatpak-package.sh io.github.Certain1989.Broadcaster.Devel broadcaster.flatpak ${{ matrix.variant.arch }}
       - name: Verify exported development desktop metadata and icon
         run: |
           app=io.github.Certain1989.Broadcaster.Devel
@@ -1162,8 +1153,16 @@ jobs:
           grep -Fx "Icon=$app" "$root/applications/$app.desktop"
           test -f "$root/icons/hicolor/symbolic/apps/$app-symbolic.svg"
           test ! -e "$root/icons/hicolor/128x128/apps/$app.Devel.png"
+      - name: Upload verified development bundle
+        if: github.event_name != 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: development-flatpak-${{ github.run_attempt }}-${{ matrix.variant.arch }}
+          path: broadcaster.flatpak
+          if-no-files-found: error
+          retention-days: 14
       - name: Report Flatpak CI disk usage
         if: always()
         run: |
           df -h .
-          du -sh repo flatpak_app .flatpak-builder 2>/dev/null || true
+          du -sh repo flatpak_app flatpak-builder-state 2>/dev/null || true

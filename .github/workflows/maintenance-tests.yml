@@ -23,19 +23,27 @@ jobs:
         run: |
           bash -n build-aux/prepare-flatpak-ci.sh
           bash -n build-aux/prepare-fedora-ci.sh
-          for script in build-aux/prepare-fedora-flatpak-host.sh build-aux/install-ostree-ci-rpms.sh build-aux/flatpak-ci-transactions.sh build-aux/prepare-flatpak-runtime-ci.sh build-aux/build-flatpak-ci.sh build-aux/qualify-flatpak-sandbox.sh .github/scripts/test-ostree-remote-deltas.sh; do
+          for script in build-aux/prepare-fedora-flatpak-host.sh build-aux/install-ostree-ci-rpms.sh build-aux/flatpak-ci-transactions.sh build-aux/prepare-flatpak-runtime-ci.sh build-aux/build-flatpak-ci.sh build-aux/test-flatpak-package.sh build-aux/qualify-flatpak-sandbox.sh .github/scripts/test-ostree-remote-deltas.sh; do
             bash -n "$script"
           done
       - name: Require approved shared native and packaging image pins
         run: python3 -c 'import sys; from pathlib import Path; sys.path.insert(0, "tools/maintenance"); from container_pins import shared_pins; print(shared_pins(Path(".")))'
-      - name: Require CI and release Flatpak bootstrap parity
+      - name: Require CI and release Flatpak bootstrap and caller parity
         run: |
           python3 - <<'PY'
           from pathlib import Path
           def bootstrap(path):
               job = Path(path).read_text().split('\n  flatpak:\n', 1)[1]
               image = job.split('      image: ', 1)[1].splitlines()[0]
-              step = job.split('      - name: Update signed distribution packages and install build tools\n', 1)[1].split('      - uses: actions/checkout@', 1)[0]
+              step = job.split('      - name: Install signed checkout prerequisites\n', 1)[1].split('        run: bash build-aux/prepare-flatpak-ci.sh ', 1)[0]
+              assert 'uses: ./.github/workflows/ostree-ci.yml' in Path(path).read_text()
+              assert "needs.ostree.result == 'success'" in job
+              assert 'digest-mismatch: error' in step
+              assert '--privileged' in job
+              assert 'flatpak/flatpak-github-actions/flatpak-builder@' not in job
+              assert 'zypper ' not in job
+              assert 'build-aux/build-flatpak-ci.sh' in job
+              assert 'build-aux/test-flatpak-package.sh' in job
               return image, step
           assert bootstrap('.github/workflows/ci.yaml') == bootstrap('.github/workflows/release.yaml'), 'Flatpak bootstrap drift'
           PY

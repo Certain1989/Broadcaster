@@ -3,59 +3,20 @@
 name: OSTree CI construction and qualification
 
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - '.github/workflows/ostree-source-probe.yml'
-      - '.github/scripts/test-ostree-remote-deltas.sh'
-      - 'build-aux/*ostree-ci*.sh'
-      - 'build-aux/flatpak-ci-transactions.sh'
-      - 'build-aux/flatpak-ci-transaction.py'
-      - 'build-aux/flatpak-ci-flathub.py'
-      - 'build-aux/qualify-flatpak-sandbox.sh'
-      - 'build-aux/prepare-fedora-flatpak-host.sh'
-      - 'build-aux/prepare-flatpak-runtime-ci.sh'
-      - 'build-aux/build-flatpak-ci.sh'
   workflow_call:
 
 permissions:
   contents: read
 
 jobs:
-  remote-descriptor:
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 3
-    steps:
-      - name: Observe official stable Flathub descriptor and public signing key
-        shell: bash
-        run: |
-          set -euo pipefail
-          work=$(mktemp -d)
-          trap 'rm -rf -- "$work"' EXIT
-          cd "$work"
-          curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 45 --max-filesize 65536 --output flathub.flatpakrepo https://dl.flathub.org/repo/flathub.flatpakrepo
-          sha256sum flathub.flatpakrepo
-          python3 - <<'PY'
-          import base64, configparser, pathlib
-          m = configparser.ConfigParser(interpolation=None, strict=True)
-          with open('flathub.flatpakrepo') as f:
-              m.read_file(f)
-          repo = m['Flatpak Repo']
-          assert repo['Url'].startswith('https://')
-          print('Flathub descriptor URL:', repo['Url'])
-          pathlib.Path('public-key.gpg').write_bytes(base64.b64decode(repo['GPGKey'], validate=True))
-          PY
-          mkdir -m 700 keys
-          gpg --batch --homedir "$work/keys" --with-colons --show-keys public-key.gpg | awk -F: '$1=="fpr" {print "Flathub public key fingerprint:", $10}' | tee fingerprints
-          test -s fingerprints
-          sha256sum public-key.gpg
-
   source:
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 8
     steps:
+      # Fail, rather than silently skipping admission, on an unexpected caller.
+      - name: Require trusted same-repository build event
+        if: ${{ !(github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')) || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch'))) }}
+        run: exit 1
       - name: Verify the upstream release and signed source identity
         id: provenance
         shell: bash
@@ -184,7 +145,6 @@ jobs:
 
   fedora:
     needs: source
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -313,7 +273,6 @@ jobs:
 
   abi:
     needs: fedora
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
       matrix:
@@ -358,6 +317,10 @@ jobs:
         with:
           persist-credentials: false
           path: probe-source
+      - name: Verify exact checked-out source
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/probe-source"
+          test "$(git -C probe-source rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Verify the exact same-run package manifest and reject modified inputs
         shell: bash
         run: |
@@ -485,56 +448,5 @@ jobs:
             *-symbols.txt
             delta-oracle.log
             test-*.sh.log
-          if-no-files-found: warn
-          retention-days: 7
-
-  sandbox:
-    needs: fedora
-    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: ubuntu-24.04
-            arch: x86_64
-          - runner: ubuntu-24.04-arm
-            arch: aarch64
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 12
-    container:
-      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
-      options: --privileged
-    steps:
-      - name: Install signed checkout prerequisites
-        run: >-
-          timeout --kill-after=10s 240s dnf5 --no-plugins --releasever=45 --repo=fedora,updates --best
-          --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
-          --setopt=fedora.pkg_gpgcheck=1 --setopt=updates.pkg_gpgcheck=1
-          --setopt=fedora.sslverify=1 --setopt=updates.sslverify=1
-          --setopt=fedora.timeout=30 --setopt=updates.timeout=30
-          -y --refresh install git ca-certificates tar gzip
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - name: Prepare signed Fedora host tooling
-        run: bash build-aux/prepare-fedora-flatpak-host.sh production
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: ostree-ci-rpms-${{ github.run_attempt }}-${{ matrix.arch }}
-          digest-mismatch: error
-          path: candidate/built-rpms
-      - name: Install exact same-run OSTree and exercise only local sandbox fixtures
-        shell: bash
-        run: |
-          set -euo pipefail
-          bash build-aux/install-ostree-ci-rpms.sh install candidate/built-rpms
-          bash build-aux/qualify-flatpak-sandbox.sh 2>&1 | tee sandbox-oracle.log
-          grep -Fx 'VALIDATOR_ORACLE: sandboxed PNG/SVG accepted and invalid marker rejected' sandbox-oracle.log
-          grep -Fx 'SANDBOX_ORACLE: distinct network/PID namespaces and enforced seccomp negative' sandbox-oracle.log
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: ostree-ci-local-sandbox-${{ github.run_attempt }}-${{ matrix.arch }}
-          path: sandbox-oracle.log
           if-no-files-found: warn
           retention-days: 7
