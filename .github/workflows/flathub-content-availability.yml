@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Flathub content availability diagnostic
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/flathub-content-availability.yml'
+
+permissions: {}
+
+jobs:
+  observe:
+    if: github.repository == 'Certain1989/Broadcaster' && github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - name: Observe the reported missing public object
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Availability only. No repository configuration, import, package
+          # execution, full object download, or trust change. The primary
+          # object's URL is the one reported by the failed stable pull.
+          object='objects/06/0fdf65e0a1042c0db51bf9d009048f9f07e047b422e0e736c5d8ad35ac3a9c.filez'
+          probe() {
+            local label=$1 url=$2 status result
+            shift 2
+            # A cache can answer HEAD differently from GET; ask for one byte
+            # as well. Limit transfer size even if the server ignores Range.
+            for method in head range; do
+              args=()
+              if [[ $method == head ]]; then args+=(--head); else args+=(--range 0-0); fi
+              result=0
+              status=$(curl --silent --show-error --proto '=https' --proto-redir '=https' \
+                --location --max-redirs 3 --connect-timeout 5 --max-time 12 \
+                --max-filesize 65536 --output /dev/null \
+                --write-out 'http=%{http_code} redirects=%{num_redirects} bytes=%{size_download}' \
+                "${args[@]}" "$@" "$url") || result=$?
+              printf 'OBJECT_OBSERVATION: %s %s %s curl_exit=%s\n' "$label" "$method" "$status" "$result"
+            done
+          }
+          probe stable "https://dl.flathub.org/repo/$object"
+          probe stable-no-cache "https://dl.flathub.org/repo/$object?availability=20261217" --header 'Cache-Control: no-cache'
+          # Historically documented Flathub alternate endpoint and two public
+          # cache operators. These are observations only, never build remotes.
+          probe sel "https://sel.flathub.org/repo/$object"
+          probe ustc "https://mirrors.ustc.edu.cn/flathub/$object"
+          probe sjtug "https://mirrors.sjtug.sjtu.edu.cn/flathub/$object"
