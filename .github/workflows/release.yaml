@@ -34,16 +34,27 @@ jobs:
     name: Release source verification
     # Only maintainer-controlled release PR branches may trigger expensive
     # candidate builds; write permissions are reserved for the tag job.
-    if: github.event_name == 'push' || (startsWith(github.head_ref, 'release/') && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name == 'push' || ((startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder') && github.event.pull_request.head.repo.full_name == github.repository)
     outputs:
       version: ${{ steps.release_version.outputs.version }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container:
-      image: archlinux:latest
+      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
     steps:
-      - name: Install build dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git rust cargo-audit gtk4 libadwaita blueprint-compiler meson gettext appstream lua xorg-server-xvfb xorg-xauth
+      - name: Install signed checkout prerequisites
+        run: >-
+          timeout --kill-after=10s 600s dnf5 --no-plugins --releasever=45 --repo=fedora,updates --best
+          --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
+          --setopt=fedora.pkg_gpgcheck=1 --setopt=updates.pkg_gpgcheck=1
+          --setopt=fedora.sslverify=1 --setopt=updates.sslverify=1
+          --setopt=fedora.timeout=30 --setopt=updates.timeout=30
+          -y --refresh install git ca-certificates tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare signed Fedora build environment
+        id: native_environment
+        run: bash build-aux/prepare-fedora-ci.sh native-audit
       - name: Resolve and validate release version
         id: release_version
         shell: bash
