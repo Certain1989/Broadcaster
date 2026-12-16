@@ -1,0 +1,166 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: OSTree source and RPM feasibility probe
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/ostree-source-probe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Verify the upstream release and signed source identity
+        id: provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir ostree-source-evidence
+          cd ostree-source-evidence
+          gh --version
+          timeout --kill-after=5s 120s gh release verify v2026.7 --repo ostreedev/ostree
+          timeout --kill-after=5s 120s curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' --connect-timeout 15 --max-time 100 --max-filesize 50000000 --output libostree-2026.7.tar.xz https://github.com/ostreedev/ostree/releases/download/v2026.7/libostree-2026.7.tar.xz
+          printf '%s  %s\n' 43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c libostree-2026.7.tar.xz | sha256sum -c -
+          timeout --kill-after=5s 120s gh release verify-asset v2026.7 libostree-2026.7.tar.xz --repo ostreedev/ostree
+          git init -q source
+          timeout --kill-after=5s 90s git -C source fetch --depth=1 https://github.com/ostreedev/ostree.git refs/tags/v2026.7:refs/tags/v2026.7
+          test "$(git -C source rev-parse refs/tags/v2026.7)" = 1fafaf6b518fcdaa55d205b8bd30652ce56afe9d
+          test "$(git -C source rev-parse 'refs/tags/v2026.7^{commit}')" = 882a60eade8ede3e2978b7e7bf914c6fb6869ddc
+          printf '%s\n' 'walters@verbum.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOQkQHeKan3X+g1jILw4a3KtcfEIED0kByKGWookU7ev' > allowed-signers
+          # The fingerprint is also recorded on the earlier signed v2026.5 release.
+          cut -d' ' -f2- allowed-signers > signer.pub
+          ssh-keygen -lf signer.pub | grep -F 'SHA256:6EQswdUrLKN8cHF4bUbT7kQ5qvq2ZEyja/tgrRN1UwY'
+          git -C source -c gpg.ssh.allowedSignersFile="$PWD/allowed-signers" verify-tag v2026.7
+          git -C source ls-tree -r v2026.7 | grep '^160000 commit '
+          git -C source show v2026.7:.gitmodules
+          echo "verified=true" >> "$GITHUB_OUTPUT"
+          # Inspect, but never execute, archive contents during provenance assessment.
+          python3 - <<'PY'
+          import hashlib, pathlib, subprocess, tarfile
+          expected = {}
+          for entry in subprocess.check_output(['git', '-C', 'source', 'ls-tree', '-rz', 'v2026.7']).split(b'\0'):
+              if not entry:
+                  continue
+              meta, path = entry.split(b'\t', 1)
+              mode, kind, oid = meta.split()
+              if kind == b'blob':
+                  expected[path.decode()] = (mode, oid)
+          seen, mapped, mismatched, extra = set(), set(), [], []
+          total = 0
+          with tarfile.open('libostree-2026.7.tar.xz', 'r:xz') as archive:
+              for member in archive:
+                  path = pathlib.PurePosixPath(member.name)
+                  if path.is_absolute() or '..' in path.parts or not path.parts or path.parts[0] != 'libostree-2026.7':
+                      raise SystemExit('Unexpected archive path')
+                  name = '/'.join(path.parts[1:])
+                  if name in seen:
+                      raise SystemExit('Duplicate archive entry')
+                  seen.add(name)
+                  if member.isdir():
+                      continue
+                  if not member.isfile() and not member.issym():
+                      raise SystemExit('Unexpected archive entry type')
+                  if member.issym():
+                      target = pathlib.PurePosixPath(member.linkname)
+                      if target.is_absolute() or '..' in target.parts:
+                          raise SystemExit('Unreviewed archive symlink')
+                      data = member.linkname.encode()
+                  else:
+                      total += member.size
+                      if total > 250_000_000 or member.size > 25_000_000:
+                          raise SystemExit('Archive size bound exceeded')
+                      data = archive.extractfile(member).read()
+                  if name not in expected:
+                      extra.append(name)
+                      continue
+                  mode, oid = expected[name]
+                  digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode()
+                  if digest != oid or (mode == b'120000') != member.issym() or (member.isfile() and (mode == b'100755') != bool(member.mode & 0o111)):
+                      mismatched.append(name)
+                  else:
+                      mapped.add(name)
+          print('Mapped tracked files:', len(mapped), 'archive entries:', len(seen), 'uncompressed regular bytes:', total)
+          print('Different tracked files:', mismatched)
+          print('Tracked files absent from release:', sorted(expected.keys() - seen))
+          print('Non-top-level-git-tree entries (including generated and submodule files):', extra)
+          if mismatched or not mapped:
+              raise SystemExit('Tracked archive content requires review')
+          PY
+      - name: Retain verified official release archive for source inspection
+        if: always() && steps.provenance.outputs.verified == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ostree-upstream-source-probe
+          path: ${{ runner.temp }}/ostree-source-evidence/libostree-2026.7.tar.xz
+          if-no-files-found: warn
+          retention-days: 7
+
+  fedora:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 12
+    container:
+      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
+    steps:
+      - name: Inspect signed stable package and source recipe availability
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          [[ "$ID" == fedora && "$VERSION_ID" == 45 ]]
+          test "$(uname -m)" = '${{ matrix.arch }}'
+          dnf_args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
+          for repo in fedora updates; do
+            dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y --refresh install rpm-build cpio ca-certificates
+          timeout --kill-after=10s 90s dnf5 "${dnf_args[@]}" repoquery --available --latest-limit=1 --queryformat='%{name} %{evr} %{arch} %{sourcerpm} %{repoid}' ostree ostree-libs flatpak flatpak-builder
+          mkdir -p "$GITHUB_WORKSPACE/ostree-recipe-evidence"
+          cd "$GITHUB_WORKSPACE/ostree-recipe-evidence"
+          source_args=(--no-plugins --releasever=45 --repo=fedora-source,updates-source --best)
+          for repo in fedora-source updates-source; do
+            source_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 150s dnf5 "${source_args[@]}" download --srpm --destdir=. ostree
+          shopt -s nullglob
+          rpms=(ostree-*.src.rpm)
+          test "${#rpms[@]}" -eq 1
+          rpm -q fedora-gpg-keys
+          rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary
+          rpmkeys --checksig --verbose "${rpms[0]}" | tee signature.txt
+          grep -Ei 'signature.*: OK' signature.txt
+          sha256sum "${rpms[0]}"
+          rpm -qp --qf '%{NAME} %{EVR} %{ARCH}\n' "${rpms[0]}"
+          rpm -qp --requires "${rpms[0]}"
+          # Extract only after signature verification, without executing the spec or patches.
+          mkdir recipe
+          rpm2cpio "${rpms[0]}" | (cd recipe; cpio --extract --make-directories --no-absolute-filenames --quiet)
+          find recipe -maxdepth 1 -type f -printf '%f\n' | sort
+          cat recipe/ostree.spec
+          df -h .
+      - name: Retain signed Fedora source package for recipe review
+        if: success()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fedora-ostree-recipe-${{ matrix.arch }}
+          path: ostree-recipe-evidence/*.src.rpm
+          if-no-files-found: error
+          retention-days: 7
