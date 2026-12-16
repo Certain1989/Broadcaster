@@ -43,6 +43,13 @@ jobs:
           git -C source -c gpg.ssh.allowedSignersFile="$PWD/allowed-signers" verify-tag v2026.7
           git -C source ls-tree -r v2026.7 | grep '^160000 commit '
           git -C source show v2026.7:.gitmodules
+          for entry in 'bsdiff https://github.com/mendsley/bsdiff.git b817e9491cf7b8699c8462ef9e2657ca4ccd7667' 'libglnx https://github.com/GNOME/libglnx.git b415d046880d585e5161bf230590543adeea4fe6'; do
+            read -r dir url revision <<< "$entry"
+            test "$(git -C source ls-tree v2026.7 "$dir" | awk '{print $3}')" = "$revision"
+            git init -q "$dir"
+            timeout --kill-after=5s 90s git -C "$dir" fetch --depth=1 "$url" "$revision"
+            test "$(git -C "$dir" rev-parse FETCH_HEAD)" = "$revision"
+          done
           echo "verified=true" >> "$GITHUB_OUTPUT"
           # Inspect, but never execute, archive contents during provenance assessment.
           python3 - <<'PY'
@@ -55,6 +62,14 @@ jobs:
               mode, kind, oid = meta.split()
               if kind == b'blob':
                   expected[path.decode()] = (mode, oid)
+          for sub in ('bsdiff', 'libglnx'):
+              for entry in subprocess.check_output(['git', '-C', sub, 'ls-tree', '-rz', 'FETCH_HEAD']).split(b'\0'):
+                  if not entry:
+                      continue
+                  meta, path = entry.split(b'\t', 1)
+                  mode, kind, oid = meta.split()
+                  if kind == b'blob':
+                      expected[sub + '/' + path.decode()] = (mode, oid)
           seen, mapped, mismatched, extra = set(), set(), [], []
           total = 0
           with tarfile.open('libostree-2026.7.tar.xz', 'r:xz') as archive:
@@ -87,6 +102,7 @@ jobs:
                   digest = hashlib.sha1(b'blob ' + str(len(data)).encode() + b'\0' + data).hexdigest().encode()
                   if digest != oid or (mode == b'120000') != member.issym() or (member.isfile() and (mode == b'100755') != bool(member.mode & 0o111)):
                       mismatched.append(name)
+                      print('Difference:', name, 'git', mode.decode(), oid.decode(), 'archive', oct(member.mode), digest.decode(), 'type', member.type)
                   else:
                       mapped.add(name)
           print('Mapped tracked files:', len(mapped), 'archive entries:', len(seen), 'uncompressed regular bytes:', total)
@@ -144,7 +160,8 @@ jobs:
           rpms=(ostree-*.src.rpm)
           test "${#rpms[@]}" -eq 1
           rpm -q fedora-gpg-keys
-          rpmkeys --import /etc/pki/rpm-gpg/RPM-GPG-KEY-fedora-45-primary
+          # Use the distribution keyring already populated by the signed DNF transaction.
+          rpm -ql fedora-gpg-keys | grep -F fedora-45
           rpmkeys --checksig --verbose "${rpms[0]}" | tee signature.txt
           grep -Ei 'signature.*: OK' signature.txt
           sha256sum "${rpms[0]}"
