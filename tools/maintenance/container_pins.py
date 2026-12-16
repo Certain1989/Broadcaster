@@ -33,7 +33,12 @@ def job_pin(root, path, job, allowed):
                           source, re.MULTILINE | re.DOTALL)
     if len(sections) != 1:
         raise ValueError(f"Missing or duplicate job: {path}/{job}")
-    refs = re.findall(r"^      image: (\S+)$", sections[0], re.MULTILINE)
+    section = sections[0]
+    containers = re.findall(r"^    container:[ \t]*\n(.*?)(?=^    \S|\Z)",
+                            section, re.MULTILINE | re.DOTALL)
+    if len(containers) != 1 or len(re.findall(r"^    container:", section, re.MULTILINE)) != 1:
+        raise ValueError(f"Missing, duplicate or nonliteral container: {path}/{job}")
+    refs = re.findall(r"^      image: (\S+)$", containers[0], re.MULTILINE)
     if len(refs) != 1 or not any(re.fullmatch(re.escape(image) + "@" + DIGEST.pattern,
                                                refs[0]) for image in allowed):
         raise ValueError(f"Missing or invalid image pin: {path}/{job}")

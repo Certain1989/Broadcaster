@@ -75,6 +75,13 @@ class ContainerPinsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 pins.shared_pins(self.root)
 
+    def test_reject_decoy_image_outside_container(self):
+        file = self.workflows / "ci-fast.yaml"
+        file.write_text(f"jobs:\n  fast:\n    container: archlinux:latest\n"
+                        f"    env:\n      image: {pins.FEDORA}@{OLD}\n")
+        with self.assertRaises(ValueError):
+            pins.shared_pins(self.root)
+
     def test_reject_single_arch_wrong_digest_and_duplicate(self):
         for bad in (index(OLD, ("amd64",)), index(NEW), index(OLD, ("amd64", "arm64", "arm64"))):
             with self.assertRaises(ValueError):
