@@ -1112,6 +1112,11 @@ jobs:
       fail-fast: false
     runs-on: ${{ matrix.variant.runner }}
     steps:
+      # Stop before real remote content while the new transport is being qualified.
+      - name: Require independent content-transport admission
+        run: |
+          echo "Real runtime acquisition withheld pending content-transport qualification" >&2
+          exit 1
       - name: Install signed checkout prerequisites
         run: >-
           timeout --kill-after=10s 240s dnf5 --no-plugins --releasever=45 --repo=fedora,updates --best

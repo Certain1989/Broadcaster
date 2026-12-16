@@ -17,15 +17,36 @@ flatpak_ci_check_refs() {
   done
 }
 
+flatpak_ci_configure_content() {
+  [[ $# == 2 ]] || return 2
+  python3 "$flatpak_ci_helper" configure-content "$1" "$2" || return
+  export FLATPAK_CI_CONTENT_FALLBACK="$2"
+}
+
+flatpak_ci_run() {
+  if [[ -n ${FLATPAK_CI_CONTENT_FALLBACK:-} ]]; then
+    # The disposable system installation remains UID 0, but its network
+    # transaction gets no capabilities, credentials or new privileges.
+    timeout --kill-after=10s 600s /usr/bin/env -i HOME="$FLATPAK_SYSTEM_DIR/ci-home" PATH=/usr/bin:/bin LANG=C.UTF-8 \
+      FLATPAK_SYSTEM_DIR="$FLATPAK_SYSTEM_DIR" FLATPAK_CI_REMOTE_URL="$FLATPAK_CI_REMOTE_URL" \
+      FLATPAK_CI_KEYRING_SHA256="$FLATPAK_CI_KEYRING_SHA256" FLATPAK_CI_CONTENT_FALLBACK="$FLATPAK_CI_CONTENT_FALLBACK" \
+      /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
+      /usr/bin/prlimit --as=6442450944:6442450944 --fsize=2147483648:2147483648 --cpu=600:600 -- \
+      /usr/bin/python3 "$flatpak_ci_helper" "$@"
+  else
+    timeout --kill-after=10s 600s python3 "$flatpak_ci_helper" "$@"
+  fi
+}
+
 flatpak_ci_install() {
   local remote=${1:-}
   [[ $remote =~ ^[A-Za-z][A-Za-z0-9_-]*$ ]] || return 2
   shift
   flatpak_ci_check_refs "$@" || return
-  timeout --kill-after=10s 600s python3 "$flatpak_ci_helper" install "$remote" "$@"
+  flatpak_ci_run install "$remote" "$@"
 }
 
 flatpak_ci_update() {
   flatpak_ci_check_refs "$@" || return
-  timeout --kill-after=10s 600s python3 "$flatpak_ci_helper" update "${FLATPAK_CI_REMOTE:?}" "$@"
+  flatpak_ci_run update "${FLATPAK_CI_REMOTE:?}" "$@"
 }

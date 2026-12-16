@@ -134,12 +134,48 @@ jobs:
           if path_digest(extra) != 'ab7b52d47d38f1ceb98710eaf54610211d3ddb8625409bced989e78ea4c0bcf8':
               raise SystemExit('Generated release paths changed; review required')
           PY
-      - name: Retain verified official release archive for source inspection
+      - name: Verify the exact merged upstream archive validation change
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ostree-source-evidence"
+          before=3d72f1d42bc5adef01b63d37f7bb29cc7a292599
+          change=6af7811b75dfdc1a0e93388e1b15d564212e594d
+          merge=73177765829e6d7cd21a9884d05e2ce34232bc3e
+          timeout --kill-after=5s 90s git -C source fetch --depth=2 https://github.com/ostreedev/ostree.git "$merge"
+          test "$(git -C source rev-parse FETCH_HEAD)" = "$merge"
+          timeout --kill-after=5s 90s git -C source fetch --depth=1 https://github.com/ostreedev/ostree.git "$before"
+          test "$(git -C source rev-parse FETCH_HEAD)" = "$before"
+          test "$(git -C source cat-file -p "$merge" | grep '^parent ' | tail -1)" = "parent $change"
+          test "$(git -C source cat-file -p "$change" | grep '^parent ')" = "parent $before"
+          # GitHub's documented web-flow key verifies the merge, not a
+          # maintainer signature on the individual unsigned change.
+          curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-redirs 2 --connect-timeout 10 --max-time 30 --max-filesize 65536 -o web-flow.gpg https://github.com/web-flow.gpg
+          mkdir -m 700 merge-keyring
+          export GNUPGHOME="$PWD/merge-keyring"
+          gpg --batch --import web-flow.gpg
+          gpg --batch --with-colons --fingerprint 968479A1AFF927E37D1A566BB5690EEEBB952194 | grep -Fx 'fpr:::::::::968479A1AFF927E37D1A566BB5690EEEBB952194:'
+          git -C source verify-commit --raw "$merge" 2>&1 | tee merge-signature.txt
+          grep -F '[GNUPG:] VALIDSIG 968479A1AFF927E37D1A566BB5690EEEBB952194 ' merge-signature.txt
+          test "$(git -C source diff --name-only "$before" "$change")" = $'src/libostree/ostree-core.c\ntests/test-basic-c.c'
+          for entry in 'src/libostree/ostree-core.c 1294cfe175e605237b31b2d1d0e18ce15181d240 11fe0ba63569bbdb58b04e973556049add72f85f' 'tests/test-basic-c.c 8f06d729ed5ef83e8c488c82c3d0ff4e1aaa6f40 a0b9c3b8f02ab522d7a790c75944c9b4c06eff1c'; do
+            read -r path original patched <<< "$entry"
+            test "$(git -C source rev-parse "v2026.7:$path")" = "$original"
+            test "$(git -C source rev-parse "$before:$path")" = "$original"
+            test "$(git -C source rev-parse "$change:$path")" = "$patched"
+            test "$(git -C source rev-parse "$merge:$path")" = "$patched"
+          done
+          git -C source diff --full-index --no-ext-diff --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$before" "$change" -- src/libostree/ostree-core.c tests/test-basic-c.c > archive-validation.patch
+          printf '%s  %s\n' b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae archive-validation.patch | sha256sum -c -
+          echo 'ARCHIVE_PATCH_ORACLE: exact signed-merge postimages and reviewed patch digest'
+      - name: Retain verified official release archive and upstream patch
         if: success() && steps.provenance.outputs.verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ostree-ci-source-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/ostree-source-evidence/libostree-2026.7.tar.xz
+          path: |
+            ${{ runner.temp }}/ostree-source-evidence/libostree-2026.7.tar.xz
+            ${{ runner.temp }}/ostree-source-evidence/archive-validation.patch
           if-no-files-found: error
           retention-days: 7
 
@@ -208,6 +244,7 @@ jobs:
           cd "$GITHUB_WORKSPACE/ostree-recipe-evidence"
           printf '%s  %s\n' 43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c upstream/libostree-2026.7.tar.xz | sha256sum -c -
           printf '%s  %s\n' 4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785 ostree-2026.4-1.fc45.src.rpm | sha256sum -c -
+          printf '%s  %s\n' b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae upstream/archive-validation.patch | sha256sum -c -
           test "$(find recipe -maxdepth 1 -type f | wc -l)" -eq 2
           test -f recipe/ostree.spec
           test -f recipe/libostree-2026.4.tar.xz
@@ -223,11 +260,16 @@ jobs:
           useradd --create-home --home-dir /var/tmp/ostreebuild ostreebuild
           top=/var/tmp/ostreebuild/rpmbuild
           install -d -o ostreebuild -g ostreebuild "$top"/{SOURCES,SPECS}
-          sed -e 's/^Version: 2026\.4$/Version: 2026.7/' -e 's/^Release: %autorelease$/Release: 0.1.ci%{?dist}/' recipe/ostree.spec > "$top/SPECS/ostree.spec"
+          # Upstream PR 3707, Usama Khan, LGPL-2.0-or-later. Drop when a
+          # qualified official release includes the exact archive validation.
+          sed -e 's/^Version: 2026\.4$/Version: 2026.7/' -e 's/^Release: %autorelease$/Release: 0.2.ci%{?dist}/' \
+            -e '/^Source0:/a Patch0: archive-validation.patch' \
+            -e '/^%autosetup -Sgit -n libostree-%{version}$/a test "$(git hash-object src/libostree/ostree-core.c)" = 11fe0ba63569bbdb58b04e973556049add72f85f\ntest "$(git hash-object tests/test-basic-c.c)" = a0b9c3b8f02ab522d7a790c75944c9b4c06eff1c' \
+            recipe/ostree.spec > "$top/SPECS/ostree.spec"
           grep -Fx 'Version: 2026.7' "$top/SPECS/ostree.spec"
-          grep -Fx 'Release: 0.1.ci%{?dist}' "$top/SPECS/ostree.spec"
+          grep -Fx 'Release: 0.2.ci%{?dist}' "$top/SPECS/ostree.spec"
           diff -u recipe/ostree.spec "$top/SPECS/ostree.spec" || test "$?" -eq 1
-          cp upstream/libostree-2026.7.tar.xz "$top/SOURCES/"
+          cp upstream/libostree-2026.7.tar.xz upstream/archive-validation.patch "$top/SOURCES/"
           chown -R ostreebuild:ostreebuild "$top"
           # The verified release includes both submodules, so autogen needs no source fetch.
           df -h .
@@ -251,7 +293,8 @@ jobs:
           (cd built-rpms; export LC_ALL=C; sha256sum -- *.rpm > SHA256SUMS)
           printf '%s\n' "source=$GITHUB_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "arch=$arch" \
             'upstream=43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c' \
-            'recipe=4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785' > built-rpms/PROVENANCE
+            'recipe=4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785' \
+            'patch=b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae' > built-rpms/PROVENANCE
       - name: Retain exact-run architecture RPM set
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -330,7 +373,7 @@ jobs:
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
           cp -a candidate/built-rpms "$scratch/tampered"
-          base="ostree-2026.7-0.1.ci.fc45.$(uname -m).rpm"
+          base="ostree-2026.7-0.2.ci.fc45.$(uname -m).rpm"
           printf x >> "$scratch/tampered/$base"
           if bash "$installer" verify "$scratch/tampered"; then exit 1; fi
           echo 'NEGATIVE: modified RPM rejected'
@@ -342,7 +385,7 @@ jobs:
           cp "$scratch/extra/$base" "$scratch/extra/unexpected.rpm"
           if bash "$installer" verify "$scratch/extra"; then exit 1; fi
           echo 'NEGATIVE: unexpected RPM rejected'
-          for field in source attempt arch; do
+          for field in source attempt arch patch; do
             cp -a candidate/built-rpms "$scratch/$field"
             sed -i "s/^$field=.*/$field=wrong/" "$scratch/$field/PROVENANCE"
             if bash "$installer" verify "$scratch/$field"; then exit 1; fi
@@ -426,6 +469,21 @@ jobs:
                 ;;
             esac
           done
+      - name: Exercise upstream archive validation regressions from the patched RPM
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t binaries < <(rpm -ql ostree-tests | grep -E '/test-basic-c$')
+          test "${#binaries[@]}" = 1
+          rpm -qf "${binaries[0]}"
+          for selector in content-stream-parse-invalid-sizes content-stream-parse-truncated; do
+            work=$(mktemp -d /var/tmp/ostree-archive-check-XXXXXXXX)
+            chown ostreetest:ostreetest "$work"
+            (cd "$work"; timeout --kill-after=5s 60s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 "${binaries[0]}" -p "/$selector") 2>&1 | tee "$GITHUB_WORKSPACE/test-$selector.log"
+            grep -Fx "ok 1 /$selector" "$GITHUB_WORKSPACE/test-$selector.log"
+            grep -Fx '1..1' "$GITHUB_WORKSPACE/test-$selector.log"
+          done
+          echo 'ARCHIVE_REGRESSION_ORACLE: both upstream parser regressions passed'
       - name: Verify the shared guarded runtime transactions against signed deltas
         shell: bash
         run: |
@@ -439,6 +497,14 @@ jobs:
           done
           grep -Fx 'REMOTE_ADD_ORACLE: no delta content request' "$GITHUB_WORKSPACE/delta-oracle.log"
           grep -Fx 'AUTHENTICATOR_ORACLE: signed metadata refresh rejected before delta fetch or deployment' "$GITHUB_WORKSPACE/delta-oracle.log"
+      - name: Verify native primary-first signed content recovery on loopback only
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout --kill-after=10s 240s bash probe-source/.github/scripts/test-ostree-content-fallback.sh 2>&1 | tee "$GITHUB_WORKSPACE/content-oracle.log"
+          for oracle in primary fallback missing wrong-content wrong-signature; do
+            grep -Fx "CONTENT_ORACLE: $oracle" "$GITHUB_WORKSPACE/content-oracle.log"
+          done
       - name: Retain diagnostic qualification evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -448,5 +514,7 @@ jobs:
             *-symbols.txt
             delta-oracle.log
             test-*.sh.log
+            test-content-stream-parse-*.log
+            content-oracle.log
           if-no-files-found: warn
           retention-days: 7

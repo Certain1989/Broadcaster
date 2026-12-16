@@ -17,12 +17,13 @@ cd "$2"
 for f in SHA256SUMS PROVENANCE; do [[ -f $f && ! -L $f ]]; done
 printf '%s\n' "source=$GITHUB_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "arch=$arch" \
   'upstream=43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c' \
-  'recipe=4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785' | cmp - PROVENANCE
+  'recipe=4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785' \
+  'patch=b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae' | cmp - PROVENANCE
 # Verify only the exact expected package names; never interpret arbitrary
 # paths or shell syntax from the supplied manifest. C locale fixes ordering.
 names=(ostree-debuginfo ostree-debugsource ostree-devel ostree-grub2 ostree-libs-debuginfo ostree-libs ostree-tests-debuginfo ostree-tests ostree)
 files=()
-for name in "${names[@]}"; do files+=("$name-2026.7-0.1.ci.fc45.$arch.rpm"); done
+for name in "${names[@]}"; do files+=("$name-2026.7-0.2.ci.fc45.$arch.rpm"); done
 mapfile -t files < <(printf '%s\n' "${files[@]}" | sort)
 shopt -s nullglob
 actual=(*.rpm)
@@ -32,8 +33,8 @@ for i in "${!files[@]}"; do
 done
 sha256sum -- "${files[@]}" | cmp - SHA256SUMS
 for name in "${names[@]}"; do
-  f="$name-2026.7-0.1.ci.fc45.$arch.rpm"
-  [[ $(rpm -qp --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$f") == "$name 0:2026.7-0.1.ci.fc45.$arch" ]]
+  f="$name-2026.7-0.2.ci.fc45.$arch.rpm"
+  [[ $(rpm -qp --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$f") == "$name 0:2026.7-0.2.ci.fc45.$arch" ]]
 done
 [[ $mode == install ]] || exit 0
 # Resolve and replace the entire currently installed OSTree package family.
@@ -41,7 +42,7 @@ mapfile -t installed < <(rpm -qa --qf '%{NAME}\n' | grep -E '^ostree($|-)' | sor
 local_rpms=()
 for name in "${installed[@]}"; do
   case "$name" in ostree|ostree-libs|ostree-tests|ostree-devel|ostree-grub2) ;; *) echo "Unexpected installed OSTree package: $name" >&2; exit 1;; esac
-  local_rpms+=("./$name-2026.7-0.1.ci.fc45.$arch.rpm")
+  local_rpms+=("./$name-2026.7-0.2.ci.fc45.$arch.rpm")
 done
 printf '%s\n' "${installed[@]}" | grep -Fx ostree
 printf '%s\n' "${installed[@]}" | grep -Fx ostree-libs
@@ -49,7 +50,7 @@ printf '%s\n' "${installed[@]}" | grep -Fx ostree-libs
 # No repositories participate; official package signature settings are intact.
 timeout --kill-after=10s 120s dnf5 --no-plugins --disable-repo='*' --setopt=localpkg_gpgcheck=0 --best -y install "${local_rpms[@]}"
 for name in "${installed[@]}"; do
-  [[ $(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$name") == "0:2026.7-0.1.ci.fc45.$arch" ]]
+  [[ $(rpm -q --qf '%{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}' "$name") == "0:2026.7-0.2.ci.fc45.$arch" ]]
 done
 rpm -qa --qf '%{NAME} %{VERSION}-%{RELEASE}.%{ARCH}\n' | grep -E '^ostree($|[- ])' | sort
 lib=$(rpm -ql ostree-libs | grep -E '/libostree-1\.so\.1$')

@@ -23,7 +23,7 @@ jobs:
         run: |
           bash -n build-aux/prepare-flatpak-ci.sh
           bash -n build-aux/prepare-fedora-ci.sh
-          for script in build-aux/prepare-fedora-flatpak-host.sh build-aux/install-ostree-ci-rpms.sh build-aux/flatpak-ci-transactions.sh build-aux/prepare-flatpak-runtime-ci.sh build-aux/build-flatpak-ci.sh build-aux/test-flatpak-package.sh build-aux/qualify-flatpak-sandbox.sh .github/scripts/test-ostree-remote-deltas.sh; do
+          for script in build-aux/prepare-fedora-flatpak-host.sh build-aux/install-ostree-ci-rpms.sh build-aux/flatpak-ci-transactions.sh build-aux/prepare-flatpak-runtime-ci.sh build-aux/build-flatpak-ci.sh build-aux/test-flatpak-package.sh build-aux/qualify-flatpak-sandbox.sh .github/scripts/test-ostree-remote-deltas.sh .github/scripts/test-ostree-content-fallback.sh; do
             bash -n "$script"
           done
       - name: Require approved shared native and packaging image pins

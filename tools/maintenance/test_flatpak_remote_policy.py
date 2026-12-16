@@ -52,6 +52,37 @@ class RemotePolicyTests(unittest.TestCase):
         with self.assertRaises(POLICY.PolicyError):
             self.check()
 
+    def test_content_transport_exact_policy(self):
+        primary = 'http://127.0.0.1:1234/primary/'
+        fallback = 'http://127.0.0.1:1234/mirror/'
+        path, data = POLICY.mirror_list(self.root, 'fixture', primary, fallback)
+        path.write_bytes(data)
+        path.chmod(0o600)
+        base = self.base.replace('http://127.0.0.1:1234', primary).replace('mode=bare-user-only', 'mode=bare-user-only\nmin-free-space-size=10GB')
+        base += 'contenturl=mirrorlist=' + path.as_uri() + '\n'
+        self.config.write_text(base)
+        POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
+        for extra in ('tls-permissive=true\n', 'metalink=https://example.invalid/\n', 'gpgkeypath=/tmp/other\n'):
+            self.config.write_text(base + extra)
+            with self.assertRaises(POLICY.PolicyError):
+                POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
+        self.config.write_text(base)
+        with self.assertRaises(POLICY.PolicyError):
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash)
+        path.write_bytes(data[::-1])
+        with self.assertRaises(POLICY.PolicyError):
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
+        path.write_bytes(data)
+        path.chmod(0o644)
+        with self.assertRaises(POLICY.PolicyError):
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
+
+    def test_only_named_content_transport(self):
+        POLICY.mirror_list(self.root, 'flathub', POLICY.PRIMARY_URL, POLICY.FALLBACK_URL)
+        for url in ('http://mirrors.ustc.edu.cn/flathub/', 'https://example.invalid/', POLICY.FALLBACK_URL + 'other'):
+            with self.assertRaises(POLICY.PolicyError):
+                POLICY.mirror_list(self.root, 'flathub', POLICY.PRIMARY_URL, url)
+
     def test_ref_restriction(self):
         self.assertTrue(POLICY.valid_ref('runtime/org.example.Runtime/x86_64/1', 'x86_64'))
         for ref in ('app/org.example.Authenticator/x86_64/autoinstall', 'runtime/org.example.Runtime/aarch64/1', '--appstream'):
