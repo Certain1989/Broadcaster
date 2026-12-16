@@ -1,0 +1,109 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Fedora build environment preflight
+
+# A bounded candidate diagnostic; no release or application publication.
+on:
+  pull_request:
+    types: [opened, reopened, synchronize]
+    paths:
+      - '.github/workflows/fedora-preflight.yml'
+      - 'build-aux/prepare-fedora-ci.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fedora-preflight-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    if: github.repository == 'Certain1989/Broadcaster' && (github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.registry.outputs.image }}
+      amd64: ${{ steps.registry.outputs.amd64 }}
+      arm64: ${{ steps.registry.outputs.arm64 }}
+    steps:
+      - name: Resolve official Fedora 45 image and verify immutable descriptors
+        id: registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=quay.io/fedora/fedora
+          inspect() { timeout --kill-after=5s 45s docker buildx imagetools inspect "$1" --format '{{json .Manifest}}'; }
+          index=$(inspect "$image:45")
+          digest=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$index")
+          pinned="$image:45@$digest"
+          index=$(inspect "$pinned")
+          jq -e --arg digest "$digest" '.digest == $digest and (.mediaType == "application/vnd.oci.image.index.v1+json" or .mediaType == "application/vnd.docker.distribution.manifest.list.v2+json")' <<< "$index"
+          printf '%s\n' "$index"
+          echo "image=$pinned" >> "$GITHUB_OUTPUT"
+          for arch in amd64 arm64; do
+            child=$(jq -er --arg arch "$arch" '[.manifests[] | select(.platform.os == "linux" and .platform.architecture == $arch)] | select(length == 1) | .[0].digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$index")
+            inspect "$image@$child" | jq -e --arg child "$child" '.digest == $child'
+            echo "$arch=$child" >> "$GITHUB_OUTPUT"
+          done
+          test "$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "amd64") | .digest' <<< "$index")" != "$(jq -r '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "arm64") | .digest' <<< "$index")"
+
+  packages:
+    needs: resolve
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            profile: native-audit
+          - runner: ubuntu-24.04
+            arch: amd64
+            profile: packaging-preflight
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            profile: packaging-preflight
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Pull immutable index and verify selected architecture and config
+        shell: bash
+        env:
+          IMAGE: ${{ needs.resolve.outputs.image }}
+          CHILD: ${{ matrix.arch == 'amd64' && needs.resolve.outputs.amd64 || needs.resolve.outputs.arm64 }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE" =~ ^quay\.io/fedora/fedora:45@sha256:[0-9a-f]{64}$ ]]
+          [[ "$CHILD" =~ ^sha256:[0-9a-f]{64}$ ]]
+          timeout --kill-after=5s 120s docker pull "$IMAGE"
+          manifest=$(timeout --kill-after=5s 45s docker buildx imagetools inspect "quay.io/fedora/fedora@$CHILD" --raw)
+          config=$(jq -er '.config.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$manifest")
+          docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}} {{.Id}}'
+          test "$(docker image inspect "$IMAGE" --format '{{.Os}}/{{.Architecture}} {{.Id}}')" = "linux/$ARCH $config"
+      - name: Resolve signed packages and execute preflight checks
+        shell: bash
+        env:
+          IMAGE: ${{ needs.resolve.outputs.image }}
+          PROFILE: ${{ matrix.profile }}
+        run: |
+          set -euo pipefail
+          timeout --kill-after=10s 1500s docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/source:ro" --workdir /source \
+            "$IMAGE" bash -ec '
+              bash build-aux/prepare-fedora-ci.sh "$1"
+              if [[ "$1" == native-audit ]]; then
+                git config --global --add safe.directory /source
+                meson setup /tmp/broadcaster-preflight-build /source -Dprofile=development
+                mkdir -p /tmp/broadcaster-blueprint
+                blueprint-compiler batch-compile /tmp/broadcaster-blueprint src src/shortcuts-dialog.blp
+                test -s /tmp/broadcaster-blueprint/shortcuts-dialog.ui
+                cargo metadata --locked --no-deps --format-version 1 >/dev/null
+                cargo audit --deny warnings --file Cargo.lock
+              fi
+            ' bash "$PROFILE"
