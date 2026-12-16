@@ -138,13 +138,16 @@ jobs:
           set -euo pipefail
           # Exact selectors and expected negative markers, never a zero-test pass.
           useradd --create-home --home-dir /var/tmp/ostreetest ostreetest
-          for testname in test-signed-pull.sh test-delta-sign.sh; do
+          mapfile -t helpers < <(rpm -ql ostree-tests | grep -E '/ostree-trivial-httpd$')
+          test "${#helpers[@]}" -eq 1
+          test -x "${helpers[0]}"
+          for testname in test-signed-pull.sh test-delta-sign.sh test-signed-pull-summary.sh test-pull-summary-sigs.sh test-delta.sh; do
             mapfile -t files < <(rpm -ql ostree-tests | grep -E "/$testname$")
             test "${#files[@]}" -eq 1
             test -f "${files[0]}"
             testdir=$(mktemp -d /var/tmp/ostree-test.XXXXXXXX)
             chown ostreetest:ostreetest "$testdir"
-            (cd "$testdir"; timeout --kill-after=5s 90s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 bash "${files[0]}") 2>&1 | tee "$GITHUB_WORKSPACE/$testname.log"
+            (cd "$testdir"; timeout --kill-after=5s 90s runuser -u ostreetest -- env -i HOME=/var/tmp/ostreetest PATH=/usr/bin:/bin LANG=C.UTF-8 OSTREE_HTTPD="${helpers[0]}" bash "${files[0]}") 2>&1 | tee "$GITHUB_WORKSPACE/$testname.log"
             ! grep -E '^not ok' "$GITHUB_WORKSPACE/$testname.log"
             case "$testname" in
               test-signed-pull.sh)
@@ -154,6 +157,17 @@ jobs:
               test-delta-sign.sh)
                 grep -Fx 'ok apply offline failed with signature verification forced and no key' "$GITHUB_WORKSPACE/$testname.log"
                 grep -Fx 'ok apply offline failed with dummy and bad key' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-signed-pull-summary.sh)
+                grep -E '^ok .*pull with missing summary fails$' "$GITHUB_WORKSPACE/$testname.log"
+                grep -E '^ok .*pull with invalid .*summary signature via metalink fails$' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-pull-summary-sigs.sh)
+                grep -Fx 'ok pull with missing summary fails' "$GITHUB_WORKSPACE/$testname.log"
+                grep -Fx 'ok pull with invalid summary gpg signature fails' "$GITHUB_WORKSPACE/$testname.log"
+                ;;
+              test-delta.sh)
+                grep -Fx 'ok reject applying a delta to bare-split-xattrs' "$GITHUB_WORKSPACE/$testname.log"
                 ;;
             esac
           done
