@@ -1,0 +1,62 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Flatpak source recipe diagnostic
+on:
+  push:
+    branches: [maintenance/flatpak-transport-recipe-probe]
+permissions: {}
+jobs:
+  source-recipe:
+    if: github.repository == 'Certain1989/Broadcaster'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    container:
+      image: quay.io/fedora/fedora:45@sha256:0005c3654f184a2d37d45c1e9d9ab9e036b810af02b02d689aef0949bcf73b4a
+    steps:
+      - name: Inspect signed stable Flatpak source without executing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          [[ $ID == fedora && $VERSION_ID == 45 ]]
+          args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
+          for repo in fedora updates; do
+            args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 240s dnf5 "${args[@]}" -y --refresh install rpm-build cpio ca-certificates git tar gzip xz findutils
+          mkdir -p "$GITHUB_WORKSPACE/flatpak-recipe-evidence"
+          cd "$GITHUB_WORKSPACE/flatpak-recipe-evidence"
+          source_args=(--no-plugins --releasever=45 --repo=fedora-source,updates-source --best)
+          for repo in fedora-source updates-source; do
+            source_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 150s dnf5 "${source_args[@]}" download --srpm --destdir=. flatpak
+          shopt -s nullglob
+          rpms=(flatpak-*.src.rpm)
+          [[ ${#rpms[@]} == 1 ]]
+          rpmkeys --checksig --verbose "${rpms[0]}" | tee signature.txt
+          grep -Ei 'signature.*4f50a6114cd5c6976a7f1179655a4b02f577861e: OK' signature.txt
+          rpm -qp --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "${rpms[0]}" | tee identity.txt
+          grep -Fx 'flatpak 0:1.19.0^really1.18.6-1.fc45.src' identity.txt
+          sha256sum -- "${rpms[0]}" | tee srpm-sha256.txt
+          mkdir recipe
+          rpm2cpio "${rpms[0]}" | (cd recipe; cpio --extract --make-directories --no-absolute-filenames --quiet)
+          find recipe -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum | tee recipe-sha256.txt
+          cat recipe/flatpak.spec
+          tar -tf recipe/flatpak-1.18.6.tar.xz | grep -Fx flatpak-1.18.6/common/flatpak-utils-http.c
+          tar -xOf recipe/flatpak-1.18.6.tar.xz flatpak-1.18.6/common/flatpak-utils-http.c > flatpak-utils-http.c
+          test "$(git hash-object flatpak-utils-http.c)" = 846b66ede7900343ef998df1cc064b4684c56606
+          echo 'FLATPAK_RECIPE_ORACLE: signed exact stable source and upstream HTTP preimage'
+      - name: Retain signed recipe evidence only
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: flatpak-source-recipe-evidence-${{ github.run_attempt }}
+          path: |
+            flatpak-recipe-evidence/identity.txt
+            flatpak-recipe-evidence/signature.txt
+            flatpak-recipe-evidence/srpm-sha256.txt
+            flatpak-recipe-evidence/recipe-sha256.txt
+            flatpak-recipe-evidence/recipe/flatpak.spec
+          if-no-files-found: warn
+          retention-days: 7
