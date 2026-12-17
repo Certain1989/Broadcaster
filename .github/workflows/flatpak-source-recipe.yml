@@ -36,8 +36,10 @@ jobs:
           [[ ${#rpms[@]} == 1 ]]
           rpmkeys --checksig --verbose "${rpms[0]}" | tee signature.txt
           grep -Ei 'signature.*4f50a6114cd5c6976a7f1179655a4b02f577861e: OK' signature.txt
-          rpm -qp --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}.%{ARCH}\n' "${rpms[0]}" | tee identity.txt
-          grep -Fx 'flatpak 0:1.19.0^really1.18.6-1.fc45.src' identity.txt
+          rpm -qp --qf '%{NAME} %{EPOCHNUM}:%{VERSION}-%{RELEASE}\n' "${rpms[0]}" | tee identity.txt
+          grep -Fx 'flatpak 0:1.19.0^really1.18.6-1.fc45' identity.txt
+          [[ ${rpms[0]} == 'flatpak-1.19.0^really1.18.6-1.fc45.src.rpm' ]]
+          [[ $(rpm -qp --qf '%{SOURCEPACKAGE}' "${rpms[0]}") == 1 ]]
           sha256sum -- "${rpms[0]}" | tee srpm-sha256.txt
           mkdir recipe
           rpm2cpio "${rpms[0]}" | (cd recipe; cpio --extract --make-directories --no-absolute-filenames --quiet)
