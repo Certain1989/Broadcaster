@@ -9,6 +9,7 @@ import re
 import resource
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 
@@ -84,7 +85,8 @@ def configure_content(root, remote, url, keyhash, fallback):
     check_remote(root, remote, url, keyhash)
     validate_content_fallback(remote, url, fallback)
     set_config(root, 'core.min-free-space-size', '10GB')
-    (root / 'ci-home').mkdir(mode=0o700)
+    for name in ('ci-home', 'ci-tmp', 'ci-runtime'):
+        (root / name).mkdir(mode=0o700)
     check_remote(root, remote, url, keyhash, fallback)
 
 
@@ -106,6 +108,51 @@ def check_limits():
                                                   'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY')),
             'unexpected content process credentials or proxy')
     print('CONTENT_LIMIT_ORACLE: no capabilities, no new privileges, bounded address space/file/CPU', flush=True)
+
+
+def check_isolation(root):
+    require(root == Path('/installation'), 'unexpected sandbox installation path')
+    for namespace in ('mnt', 'pid', 'ipc'):
+        require(os.readlink(f'/proc/self/ns/{namespace}') != os.environ[f'FLATPAK_CI_HOST_{namespace.upper()}_NS'],
+                f'host {namespace} namespace retained')
+    for path in ('/', '/usr', '/etc', '/proc', '/transaction.py'):
+        require(os.statvfs(path).f_flag & os.ST_RDONLY, f'writable sandbox input: {path}')
+    for path in ('/var/run/docker.sock', '/run/docker.sock', '/__w', '/__t', '/github', '/root',
+                 os.environ['FLATPAK_CI_OUTSIDE_CANARY'], os.environ.get('FLATPAK_CI_HOST_WORKSPACE'),
+                 os.environ.get('FLATPAK_CI_HOST_TEMP')):
+        require(not path or not os.path.lexists(path), 'unexpected host path in content sandbox')
+    for directory in (root, Path(os.environ['HOME']), Path('/tmp')):
+        with tempfile.TemporaryFile(dir=directory) as probe:
+            probe.write(b'isolated write probe')
+    print('CONTENT_ISOLATION_ORACLE: private mount/PID/IPC namespaces, read-only inputs, isolated writable paths', flush=True)
+
+
+def authoritative_commits(installation, remote, refs):
+    # Unlike a transaction's optional lookup, this public API requires a
+    # successful online signed summary/index resolution. The caller supplies
+    # a fresh Installation with its in-memory caches dropped.
+    try:
+        listed = installation.list_remote_refs_sync(remote, None)
+    except Exception as exc:
+        raise PolicyError(f'authoritative remote resolution failed: {exc}') from exc
+    commits = {}
+    for ref in listed:
+        name = ref.format_ref()
+        if name in refs:
+            commit = ref.get_commit()
+            require(name not in commits and ref.get_remote_name() == remote
+                    and re.fullmatch(r'[0-9a-f]{64}', commit or ''), 'invalid authoritative runtime ref')
+            commits[name] = commit
+    require(set(commits) == set(refs), 'authoritative remote resolution omitted requested runtime')
+    return commits
+
+
+def check_authoritative_plan(authority, operations, before, remote):
+    for ref, commit in authority.items():
+        if ref in operations:
+            require(operations[ref][0] == commit, 'operation differs from authoritative runtime commit')
+        else:
+            require(before.get(ref) == (remote, commit), 'omitted runtime is not an authoritative no-op')
 
 
 def deny(reason):
@@ -132,6 +179,7 @@ def run(action, remote, refs):
     fallback = os.environ.get('FLATPAK_CI_CONTENT_FALLBACK')
     if fallback:
         check_limits()
+        check_isolation(root)
     check_remote(root, remote, url, keyhash, fallback)
     # No user authentication service is needed or permitted. In particular,
     # do not connect to a real session bus or autolaunch one during resolution.
@@ -156,6 +204,9 @@ def run(action, remote, refs):
 
     def attempt(alternate=False, expected_plan=None):
         check_remote(root, remote, url, keyhash, fallback, alternate)
+        authority = authoritative_commits(new_installation(), remote, refs) if fallback else None
+        if alternate:
+            require(authority == expected_plan[1], 'retry plan changed')
         installation = new_installation()
         require(installed_commits(installation) == before, 'installed state changed before transport attempt')
         transaction = Flatpak.Transaction.new_for_installation(installation, None)
@@ -184,9 +235,10 @@ def run(action, remote, refs):
                         require(ref not in current and re.fullmatch(r'[0-9a-f]{64}', commit or ''), 'invalid resolved commit plan')
                         current[ref] = (commit, kind)
                 if resolved and fallback:
+                    check_authoritative_plan(authority, current, before, remote)
                     require(plan is None or plan == current, 'transaction plan changed')
                     if alternate:
-                        require(current == expected_plan, 'retry plan changed')
+                        require(current == expected_plan[0], 'retry plan changed')
                         print('CONTENT_PLAN_ORACLE: identical signed primary commit plan', flush=True)
                     plan = current
                 return True
@@ -225,7 +277,7 @@ def run(action, remote, refs):
             # atomic. Never retry a partially deployed plan.
             require(installed_commits(new_installation()) == before, 'primary failure partially deployed runtime refs')
             print('CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment', flush=True)
-            return plan
+            return plan, authority
         check_remote(root, remote, url, keyhash, fallback, alternate)
         after = installed_commits(new_installation())
         require(all(ref in after for ref in refs), 'requested runtime missing')
@@ -234,6 +286,11 @@ def run(action, remote, refs):
             expected = dict(before)
             expected.update({ref: (remote, commit) for ref, (commit, _kind) in plan.items()})
             require(after == expected, 'deployed commit plan differs from signed resolution')
+            require(authoritative_commits(new_installation(), remote, refs) == authority,
+                    'authoritative runtime commits changed during transaction')
+            require(all(after.get(ref) == (remote, commit) for ref, commit in authority.items()),
+                    'installed runtime differs from authoritative commit')
+            print('CONTENT_AUTHORITY_ORACLE: all requested refs resolved online and match installed commits', flush=True)
         return None
 
     plan = attempt()

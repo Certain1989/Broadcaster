@@ -74,6 +74,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith('/mirror/') and path.endswith('.commitmeta'):
             self.send_error(403)
             return
+        if (root / 'deny-summary').exists() and path.startswith(('/primary/summary', '/primary/summaries/')):
+            self.send_error(403)
+            return
         # Serve a genuinely changed, signed primary snapshot only after the
         # first missing-object response in the drift test. Keep request logs
         # in the original authority namespace; the mirror cannot select refs.
@@ -124,6 +127,8 @@ positive() {
   select_installation "$1" "$work/public-key.gpg"
   flatpak_ci_install fixture "$ref" 2>&1 | tee "$work/result"
   grep -Fx 'CONTENT_LIMIT_ORACLE: no capabilities, no new privileges, bounded address space/file/CPU' "$work/result"
+  grep -Fx 'CONTENT_ISOLATION_ORACLE: private mount/PID/IPC namespaces, read-only inputs, isolated writable paths' "$work/result"
+  grep -Fx 'CONTENT_AUTHORITY_ORACLE: all requested refs resolved online and match installed commits' "$work/result"
   [[ $(flatpak info --system --show-commit "$ref") == "$expected" ]]
   check_requests
   if [[ $1 == primary ]]; then
@@ -145,6 +150,7 @@ negative() {
   cat "$work/result"
   [[ $result == 78 ]]
   grep -Fx 'CONTENT_LIMIT_ORACLE: no capabilities, no new privileges, bounded address space/file/CPU' "$work/result"
+  grep -Fx 'CONTENT_ISOLATION_ORACLE: private mount/PID/IPC namespaces, read-only inputs, isolated writable paths' "$work/result"
   grep -Ei "$2" "$work/result"
   if flatpak info --system --show-commit "$ref"; then exit 1; fi
   check_requests
@@ -154,6 +160,29 @@ negative() {
   echo "CONTENT_ORACLE: $1"
 }
 positive primary
+# An unchanged signed update is legitimate, but the installed ref cannot
+# stand in for an unavailable authoritative summary/index.
+: > "$work/requests"
+flatpak_ci_update "$ref" 2>&1 | tee "$work/result"
+grep -Fx 'CONTENT_AUTHORITY_ORACLE: all requested refs resolved online and match installed commits' "$work/result"
+[[ $(flatpak info --system --show-commit "$ref") == "$expected" ]]
+check_requests
+if grep -q '^/mirror/' "$work/requests"; then exit 1; fi
+echo 'CONTENT_ORACLE: unchanged-update'
+: > "$work/requests"
+touch "$work/deny-summary"
+set +e
+flatpak_ci_update "$ref" > "$work/result" 2>&1
+result=$?
+set -e
+cat "$work/result"
+[[ $result == 78 ]]
+grep -F 'REMOTE_POLICY_REJECTED: authoritative remote resolution failed:' "$work/result"
+[[ $(flatpak info --system --show-commit "$ref") == "$expected" ]]
+check_requests
+if grep -q '^/mirror/' "$work/requests"; then exit 1; fi
+rm "$work/deny-summary"
+echo 'CONTENT_ORACLE: unavailable-authority'
 rm "$work/primary/$object"
 positive fallback
 rm "$work/mirror/$object"

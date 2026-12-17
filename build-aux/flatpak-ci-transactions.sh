@@ -25,14 +25,41 @@ flatpak_ci_configure_content() {
 
 flatpak_ci_run() {
   if [[ -n ${FLATPAK_CI_CONTENT_FALLBACK:-} ]]; then
-    # The disposable system installation remains UID 0, but its network
-    # transaction gets no capabilities, credentials or new privileges.
-    timeout --kill-after=10s 600s /usr/bin/env -i HOME="$FLATPAK_SYSTEM_DIR/ci-home" PATH=/usr/bin:/bin LANG=C.UTF-8 \
-      FLATPAK_SYSTEM_DIR="$FLATPAK_SYSTEM_DIR" FLATPAK_CI_REMOTE_URL="$FLATPAK_CI_REMOTE_URL" \
-      FLATPAK_CI_KEYRING_SHA256="$FLATPAK_CI_KEYRING_SHA256" FLATPAK_CI_CONTENT_FALLBACK="$FLATPAK_CI_CONTENT_FALLBACK" \
-      /usr/bin/setpriv --no-new-privs --bounding-set=-all --inh-caps=-all --ambient-caps=-all \
-      /usr/bin/prlimit --as=6442450944:6442450944 --fsize=2147483648:2147483648 --cpu=600:600 -- \
-      /usr/bin/python3 "$flatpak_ci_helper" "$@"
+    # Keep network connectivity but construct a new filesystem and PID view.
+    # No bind of /, the checkout, runner home, /run or host device directories.
+    (
+      set -euo pipefail
+      root=$(realpath -e -- "$FLATPAK_SYSTEM_DIR")
+      [[ $root == "$FLATPAK_SYSTEM_DIR" && -d $root && $root != / ]]
+      for name in ci-home ci-tmp ci-runtime; do
+        [[ -d $root/$name && ! -L $root/$name ]]
+      done
+      canary=$(mktemp "$(dirname "$root")/ci-outside-XXXXXXXX")
+      trap 'rm -f -- "$canary"' EXIT
+      printf 'outside installation\n' > "$canary"
+      timeout --kill-after=10s 600s /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+        HOME=/installation/ci-home TMPDIR=/tmp XDG_RUNTIME_DIR=/installation/ci-runtime \
+        FLATPAK_SYSTEM_DIR=/installation FLATPAK_CI_REMOTE_URL="$FLATPAK_CI_REMOTE_URL" \
+        FLATPAK_CI_KEYRING_SHA256="$FLATPAK_CI_KEYRING_SHA256" FLATPAK_CI_CONTENT_FALLBACK="$FLATPAK_CI_CONTENT_FALLBACK" \
+        FLATPAK_CI_HOST_MNT_NS="$(readlink /proc/self/ns/mnt)" FLATPAK_CI_HOST_PID_NS="$(readlink /proc/self/ns/pid)" \
+        FLATPAK_CI_HOST_IPC_NS="$(readlink /proc/self/ns/ipc)" FLATPAK_CI_OUTSIDE_CANARY="$canary" \
+        FLATPAK_CI_HOST_WORKSPACE="${GITHUB_WORKSPACE:-}" FLATPAK_CI_HOST_TEMP="${RUNNER_TEMP:-}" \
+        /usr/bin/bwrap --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session --cap-drop ALL \
+        --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin \
+        --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
+        --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
+        --ro-bind /etc/nsswitch.conf /etc/nsswitch.conf --ro-bind /etc/hosts /etc/hosts \
+        --ro-bind /etc/resolv.conf /etc/resolv.conf --ro-bind /etc/ld.so.cache /etc/ld.so.cache \
+        --ro-bind /etc/pki/ca-trust /etc/pki/ca-trust --ro-bind /etc/pki/tls/certs /etc/pki/tls/certs \
+        --ro-bind-try /etc/pki/tls/openssl.cnf /etc/pki/tls/openssl.cnf \
+        --ro-bind-try /etc/crypto-policies /etc/crypto-policies --ro-bind-try /etc/ssl/certs /etc/ssl/certs \
+        --ro-bind "$flatpak_ci_helper" /transaction.py --bind "$root" /installation \
+        --bind "$root/ci-tmp" /tmp --dir /var --symlink /tmp /var/tmp --dir /run \
+        --proc /proc --remount-ro /proc --dev /dev --chdir /installation --remount-ro / -- \
+        /usr/bin/setpriv --no-new-privs \
+        /usr/bin/prlimit --as=6442450944:6442450944 --fsize=2147483648:2147483648 --cpu=600:600 -- \
+        /usr/bin/python3 /transaction.py "$@" </dev/null
+    )
   else
     timeout --kill-after=10s 600s python3 "$flatpak_ci_helper" "$@"
   fi

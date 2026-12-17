@@ -16,7 +16,7 @@ for repo in fedora updates; do
 done
 packages=(flatpak flatpak-libs flatpak-builder ostree ostree-libs bubblewrap glycin-loaders glycin-libs gdk-pixbuf2
           python3-gobject-base dbus-daemon dbus-tools xorg-x11-server-Xvfb xorg-x11-xauth python3 ccache
-          git ca-certificates tar gzip binutils which findutils diffutils curl gnupg2 ffmpeg-free openssl)
+          git ca-certificates tar gzip binutils which findutils diffutils curl gnupg2 ffmpeg-free openssl util-linux)
 timeout --kill-after=10s 600s dnf5 "${args[@]}" -y upgrade --refresh
 timeout --kill-after=10s 600s dnf5 "${args[@]}" -y install "${packages[@]}"
 rpm -q "${packages[@]}"

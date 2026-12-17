@@ -132,15 +132,21 @@ class FlatpakCIContractTests(unittest.TestCase):
                         RPM_DIR=str(rpm_dir), TEST_CHECKOUT_SHA=self.env['GITHUB_SHA'],
                         STAGE_LOG=str(stage_log))
         stages = ['prepare-fedora-flatpak-host.sh', 'install-ostree-ci-rpms.sh',
-                  'qualify-flatpak-sandbox.sh', 'prepare-flatpak-runtime-ci.sh']
-        for name in stages:
+                  'qualify-flatpak-sandbox.sh', 'test-ostree-content-fallback.sh']
+        for name in stages[:-1]:
             (self.root / 'build-aux' / name).write_text(
                 '#!/bin/sh\nname=${0##*/}\necho "$name" >> "$STAGE_LOG"\n[ "$name" != "${FAIL_STAGE:-}" ]\n')
+        fixture = self.root / '.github/scripts/test-ostree-content-fallback.sh'
+        fixture.parent.mkdir(parents=True)
+        fixture.write_text('#!/bin/sh\nname=${0##*/}\necho "$name" >> "$STAGE_LOG"\n'
+                           '[ "$name" != "${FAIL_STAGE:-}" ] || exit 1\n'
+                           'for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature; do\n'
+                           '  echo "CONTENT_ORACLE: $oracle"\ndone\n')
         for profile in ('devel', 'production'):
             stage_log.write_text('')
             self.run_script('build-aux/prepare-flatpak-ci.sh', profile)
             self.assertEqual(stage_log.read_text().splitlines(), stages)
-        for fail in stages[:-1]:
+        for fail in stages:
             stage_log.write_text('')
             self.env['FAIL_STAGE'] = fail
             self.run_script('build-aux/prepare-flatpak-ci.sh', 'devel', good=False)

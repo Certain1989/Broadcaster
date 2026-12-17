@@ -100,6 +100,36 @@ class RemotePolicyTests(unittest.TestCase):
         for ref in ('app/org.example.Authenticator/x86_64/autoinstall', 'runtime/org.example.Runtime/aarch64/1', '--appstream'):
             self.assertFalse(POLICY.valid_ref(ref, 'x86_64'))
 
+    def test_explicit_authoritative_runtime_plan(self):
+        ref = 'runtime/org.example.Runtime/x86_64/1'
+        commit = 'a' * 64
+        authority = {ref: commit}
+        POLICY.check_authoritative_plan(authority, {ref: (commit, 'update')}, {}, 'fixture')
+        POLICY.check_authoritative_plan(authority, {}, {ref: ('fixture', commit)}, 'fixture')
+        for ops, before in (({}, {}), ({ref: ('b' * 64, 'update')}, {}),
+                            ({}, {ref: ('fixture', 'b' * 64)}), ({}, {ref: ('other', commit)})):
+            with self.assertRaises(POLICY.PolicyError):
+                POLICY.check_authoritative_plan(authority, ops, before, 'fixture')
+
+    def test_remote_resolution_cannot_use_installed_fallback(self):
+        from unittest.mock import Mock
+        ref = 'runtime/org.example.Runtime/x86_64/1'
+        commit = 'a' * 64
+        remote_ref = Mock()
+        remote_ref.format_ref.return_value = ref
+        remote_ref.get_remote_name.return_value = 'fixture'
+        remote_ref.get_commit.return_value = commit
+        installation = Mock()
+        installation.list_remote_refs_sync.return_value = [remote_ref]
+        self.assertEqual(POLICY.authoritative_commits(installation, 'fixture', [ref]), {ref: commit})
+        installation.list_remote_refs_sync.assert_called_once_with('fixture', None)
+        installation.list_remote_refs_sync.return_value = []
+        with self.assertRaises(POLICY.PolicyError):
+            POLICY.authoritative_commits(installation, 'fixture', [ref])
+        installation.list_remote_refs_sync.side_effect = RuntimeError('unavailable summary')
+        with self.assertRaisesRegex(POLICY.PolicyError, 'authoritative remote resolution failed'):
+            POLICY.authoritative_commits(installation, 'fixture', [ref])
+
 
 FLATHUB_SPEC = importlib.util.spec_from_file_location('flathub_policy', Path(__file__).resolve().parents[2] / 'build-aux/flatpak-ci-flathub.py')
 FLATHUB = importlib.util.module_from_spec(FLATHUB_SPEC)

@@ -10,13 +10,14 @@ cd "${GITHUB_WORKSPACE:?}"
 git config --global --add safe.directory "$GITHUB_WORKSPACE"
 [[ $(git rev-parse HEAD) == "${GITHUB_SHA:?}" && $(uname -m) == "${ARCH:?}" ]]
 [[ -d ${RPM_DIR:?} ]]
-case "$profile" in
-  devel) manifest=build-aux/io.github.Certain1989.Broadcaster.Devel.json ;;
-  production) manifest=build-aux/io.github.Certain1989.Broadcaster.json ;;
-esac
 bash build-aux/prepare-fedora-flatpak-host.sh "$profile"
 bash build-aux/install-ostree-ci-rpms.sh install "$RPM_DIR"
 bash build-aux/qualify-flatpak-sandbox.sh
-# Only after all local checks succeed, create a fresh, guarded installation.
-bash build-aux/prepare-flatpak-runtime-ci.sh "$manifest"
+# Exercise the exact acquisition sandbox in the existing packaging container
+# using only signed, small local fixtures. Real runtime preparation is a
+# separate caller step after the admission gate.
+timeout --kill-after=10s 240s bash .github/scripts/test-ostree-content-fallback.sh 2>&1 | tee "$GITHUB_WORKSPACE/content-oracle.log"
+for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature; do
+  grep -Fx "CONTENT_ORACLE: $oracle" "$GITHUB_WORKSPACE/content-oracle.log"
+done
 df -h .
