@@ -40,19 +40,47 @@ not frozen to the container digest; historical repository availability is
 limited and the resulting builds are not claimed bitwise reproducible.
 
 Flatpak CI and release use the same Fedora image and signed stable package
-closure. The shared OSTree workflow verifies the immutable upstream release,
-signed tag, source archive and signed Fedora source RPM, constructs unmodified
-OSTree 2026.7 using Fedora's recipe, and qualifies both native architectures.
-Each packaging job verifies its exact run/attempt/source/architecture RPM
-artifact and installs only the verified local package set, then exercises the
-real sandbox validator. The restricted libflatpak transaction helper pins the
-official stable Flathub key and URL, forbids additional remotes/authentication,
-and disables static deltas. The direct Builder route does not implicitly
-install dependencies. GHSA-7cgc-gp99-6jmm remains unresolved upstream; do not
-use unrestricted remote Flatpak/OSTree transactions or unreviewed host versions.
-Keep GNOME 51 and actual SDK/runtime/extension commits in build evidence.
-See [maintenance monitoring](maintenance-automation.md) for registry checks,
-reviewed source and recipe refresh, advisory drift and retirement criteria.
+closure. The shared construction workflow verifies the immutable OSTree
+2026.7 release, signed tag, archive and signed Fedora source RPM. It also
+verifies the immutable Flatpak 1.18.6 release identity and matching archive
+from the signed Fedora source RPM. Native RPM construction uses the Fedora
+recipes with a pinned upstream OSTree archive-validation backport and a
+small, opt-in CI HTTP policy in both clients. These are temporary host-tool
+changes, not application dependencies or a general downstream fork. See
+[the source workflow](../.github/workflows/ostree-ci.yml) and
+[the HTTP policy](../build-aux/ci-transport/http-policy.h) for exact identities,
+pre/postimage pins and tests. Each packaging job verifies its exact
+run/attempt/source/architecture RPM artifact and installs only the verified
+local package set, then exercises ABI, sandbox and signed transport fixtures
+at the relevant qualification steps.
+
+The restricted libflatpak helper keeps the official stable Flathub key and URL
+as sole signing and metadata authority, forbids additional remotes and
+authentication, and disables static deltas. After a typed primary HTTP 404 for
+an ordinary file object, a fresh transaction may use the sole approved USTC
+HTTPS cache for that exact object only, provided installed refs are unchanged
+and the signed authoritative commit plan is identical. Every other request
+stays on the primary; neither client follows redirects or uses a proxy in the
+guarded route. No alternate repository configuration persists. A different
+missing object, signature or checksum failure, plan drift or exhausted budget
+stops the acquisition. Both attempts share the same wall limit: 600 seconds,
+except the standalone native Rust-stable 26.08 install with the exact real
+endpoint pair, which gets 900 seconds. CPU time remains 600 seconds, address
+space 6 GiB and individual file size 2 GiB; the packaging job retains its
+45-minute limit. The installation is isolated from the host workspace and
+credentials. The direct Builder route does not implicitly install dependencies.
+
+GHSA-7cgc-gp99-6jmm remains unresolved upstream. A canonical checksum match
+is not a general pre-checksum parser-safety proof; do not use unrestricted
+remote Flatpak/OSTree transactions or unreviewed host versions. Keep GNOME 51,
+actual SDK/runtime/extension and related-ref commits, transport receipts and
+primary-only handoff in build evidence. Review future upstream releases and
+Fedora package versions for retirement of the backport, opt-in transport
+patches and special RPM construction. Remove them only with equivalent
+qualified security, acquisition, ABI and both-architecture packaging
+behavior; never switch on version alone. See
+[maintenance monitoring](maintenance-automation.md) for the observation and
+review process.
 
 ## Flatpak native component pins
 
