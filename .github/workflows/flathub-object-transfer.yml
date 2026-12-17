@@ -1,0 +1,39 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Flathub object transfer diagnostic
+
+on:
+  push:
+    branches: [maintenance/flatpak-transport-recipe-probe]
+    paths: ['.github/workflows/flathub-object-transfer.yml']
+
+permissions: {}
+
+jobs:
+  transfer:
+    if: github.repository == 'Certain1989/Broadcaster'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 4
+    steps:
+      - name: Measure the reported object's HTTPS transfer without importing it
+        shell: bash
+        run: |
+          set -euo pipefail
+          object='objects/06/0fdf65e0a1042c0db51bf9d009048f9f07e047b422e0e736c5d8ad35ac3a9c.filez'
+          # Raw transfer observation only: discard all bytes. No repository,
+          # parser, import, package execution, redirect, proxy or trust change.
+          url="https://mirrors.ustc.edu.cn/flathub/$object"
+          for method in head get; do
+            args=()
+            if [[ $method == head ]]; then args+=(--head --max-time 15); else args+=(--max-time 90); fi
+            result=0
+            status=$(curl --silent --show-error --noproxy '*' --proto '=https' --proto-redir '=https' \
+              --connect-timeout 10 --max-filesize 268435456 --output /dev/null \
+              --write-out 'http=%{http_code} redirects=%{num_redirects} bytes=%{size_download} length=%header{content-length} type=%{content_type} connect=%{time_connect} tls=%{time_appconnect} first_byte=%{time_starttransfer} total=%{time_total} speed=%{speed_download}' \
+              "${args[@]}" "$url") || result=$?
+            printf 'OBJECT_TRANSFER: %s %s curl_exit=%s\n' "$method" "$status" "$result"
+          done
