@@ -4,6 +4,7 @@
 import json
 import os
 import platform
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -96,6 +97,50 @@ class FlatpakCIContractTests(unittest.TestCase):
                            'flatpak_ci_update runtime/org.gnome.Sdk/i686/51'):
             self.run_script('-c', helper + invocation, good=False)
         self.assertEqual(len(self.commands()), 2)
+
+    def test_guarded_wall_budget_only_for_exact_real_rust_install(self):
+        # Inspect the actual launcher arguments, not a native sandbox run.
+        # The timeout stub returns 124 to check failure propagation as well.
+        (self.bin / 'mktemp').unlink()
+        installation = self.root / 'system'
+        installation.mkdir()
+        for name in ('ci-home', 'ci-tmp', 'ci-runtime'):
+            (installation / name).mkdir()
+        (installation / 'ci-fixture-ca.pem').touch()
+        self.env.update(FLATPAK_SYSTEM_DIR=str(installation),
+                        FLATPAK_CI_REMOTE_URL='https://dl.flathub.org/repo/',
+                        FLATPAK_CI_CONTENT_FALLBACK='https://mirrors.ustc.edu.cn/flathub/',
+                        FLATPAK_CI_KEYRING_SHA256='a' * 64)
+        ext = f'runtime/org.freedesktop.Sdk.Extension.rust-stable/{ARCH}/26.08'
+        sdk = f'runtime/org.gnome.Sdk/{ARCH}/51'
+        command = ('source build-aux/flatpak-ci-transactions.sh; '
+                   'timeout() { printf "%s\\n" "$@"; return 124; }; flatpak_ci_run "$@"')
+        for args, changes, duration in (
+                (['install', 'flathub', ext], {}, 900),
+                (['install', 'flathub', sdk], {}, 600),
+                (['install', 'flathub', ext, sdk], {}, 600),
+                (['update', 'flathub', ext], {}, 600),
+                (['install', 'flathub'], {}, 600),
+                (['install', 'flathub', ext.replace('/26.08', '/other')], {}, 600),
+                (['install', 'flathub', ext.replace(f'/{ARCH}/', '/i686/')], {}, 600),
+                (['install', 'fixture', ext], {}, 600),
+                (['install', 'flathub', ext], {'FLATPAK_CI_FIXTURE_CA': ''}, 600),
+                (['install', 'flathub', ext], {'FLATPAK_CI_CONTENT_FALLBACK': 'https://other.invalid/'}, 600),
+                (['install', 'flathub', ext], {'FLATPAK_CI_REMOTE_URL': 'https://127.0.0.1:12345/primary/',
+                                               'FLATPAK_CI_CONTENT_FALLBACK': 'https://127.0.0.1:12345/mirror/'}, 600)):
+            with self.subTest(args=args, changes=changes):
+                env = dict(self.env, **changes, wall='9999', FLATPAK_CI_TIMEOUT='9999')
+                result = subprocess.run(['bash', '-c', command, 'test', *args], cwd=self.root,
+                                        env=env, text=True, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 124, result.stdout + result.stderr)
+                lines = result.stdout.splitlines()
+                self.assertEqual(lines[:3], [f'CONTENT_WALL_BUDGET: {duration}s',
+                                             '--kill-after=10s', f'{duration}s'])
+                for limit in ('--cpu=600:600', '--as=6442450944:6442450944',
+                              '--fsize=2147483648:2147483648', '--no-new-privs'):
+                    self.assertIn(limit, lines)
+                self.assertEqual(lines[-len(args):], args)
+        self.assertFalse(list(self.root.glob('ci-outside-*')))
 
     def stub_guarded_acquisition(self):
         # Caller contract only: actual bwrap, policy, and TLS transactions are
@@ -216,6 +261,34 @@ class FlatpakCIContractTests(unittest.TestCase):
             self.run_script('build-aux/prepare-flatpak-ci.sh', 'production', good=False)
             self.assertEqual(stage_log.read_text(), '')
             self.env[key] = saved
+
+    def test_packaged_dependency_versions_use_sdk_module_names_and_fail_closed(self):
+        # Execute the real final version-reporting command with a disposable
+        # pkg-config stub. Actual SDK versions are checked in packaging CI.
+        command = shlex.split((self.root / 'build-aux/test-flatpak-package.sh').read_text().splitlines()[-1])
+        self.assertEqual(command[:3], ['flatpak', 'build', 'flatpak_app'])
+        pkgconfig = self.bin / 'pkg-config'
+        pkgconfig.write_text('''#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = --modversion ] || exit 2
+printf '%s\\n' "$2" >> "$COMMAND_LOG"
+[ "$2" != "${MISSING_MODULE:-}" ] || exit 1
+case "$2" in
+  gtk4|libadwaita-1|openssl|libavformat|libavcodec) echo 1.0 ;;
+  *) exit 1 ;;
+esac
+''')
+        pkgconfig.chmod(0o755)
+        modules = ['gtk4', 'libadwaita-1', 'openssl', 'libavformat', 'libavcodec']
+        result = subprocess.run(command[3:], env=self.env, cwd=self.root,
+                                capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.log.read_text().splitlines(), modules)
+        for i, module in enumerate(modules):
+            self.log.write_text('')
+            result = subprocess.run(command[3:], env=dict(self.env, MISSING_MODULE=module),
+                                    cwd=self.root, capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(self.log.read_text().splitlines(), modules[:i + 1])
 
     def test_direct_builder_preserves_tests_and_never_installs_dependencies(self):
         # The real script requires a fresh installation and fresh builder paths.

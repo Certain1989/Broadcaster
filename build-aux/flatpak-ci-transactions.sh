@@ -53,9 +53,23 @@ flatpak_ci_run() {
       canary=$(mktemp "$(dirname "$root")/ci-outside-XXXXXXXX")
       trap 'rm -f -- "$canary"' EXIT
       printf 'outside installation\n' > "$canary"
+      # Only the current native Rust SDK extension's standalone real install
+      # gets extra network wall time. All other transactions (including signed
+      # fixtures and the final update) retain 600s; the CPU limit stays 600s.
+      local wall=600 arch
+      arch=$(uname -m)
+      if [[ $# == 3 && $1 == install && $2 == flathub &&
+            ( $arch == x86_64 || $arch == aarch64 ) &&
+            $3 == "runtime/org.freedesktop.Sdk.Extension.rust-stable/$arch/26.08" &&
+            $FLATPAK_CI_REMOTE_URL == https://dl.flathub.org/repo/ &&
+            $FLATPAK_CI_CONTENT_FALLBACK == https://mirrors.ustc.edu.cn/flathub/ &&
+            ! -v FLATPAK_CI_FIXTURE_CA ]]; then
+        wall=900
+      fi
+      printf 'CONTENT_WALL_BUDGET: %ss\n' "$wall"
       # The trusted setpriv launcher alone retains SETPCAP to clear the
       # bounding set before exec. The acquisition process has no capabilities.
-      timeout --kill-after=10s 600s /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
+      timeout --kill-after=10s "${wall}s" /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
         HOME=/installation/ci-home TMPDIR=/tmp XDG_RUNTIME_DIR=/installation/ci-runtime \
         FLATPAK_SYSTEM_DIR=/installation FLATPAK_CI_REMOTE_URL="$FLATPAK_CI_REMOTE_URL" \
         FLATPAK_CI_KEYRING_SHA256="$FLATPAK_CI_KEYRING_SHA256" FLATPAK_CI_CONTENT_FALLBACK="$FLATPAK_CI_CONTENT_FALLBACK" \

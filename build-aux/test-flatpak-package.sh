@@ -35,4 +35,4 @@ printf 'Verified local bundle %s %s\n' "$ref" "$exported"
 sha256sum "$bundle"
 flatpak --system list --columns=ref,active,installation
 flatpak build flatpak_app mpv --version
-flatpak build flatpak_app sh -c 'set -e; for p in gtk4 libadwaita openssl libavformat libavcodec; do printf "%s: " "$p"; pkg-config --modversion "$p"; done'
+flatpak build flatpak_app sh -c 'set -e; for p in gtk4 libadwaita-1 openssl libavformat libavcodec; do printf "%s: " "$p"; pkg-config --modversion "$p"; done'
