@@ -37,7 +37,7 @@ def validate_content_fallback(remote, url, fallback):
     if remote == 'flathub':
         require(url == PRIMARY_URL and fallback == FALLBACK_URL, 'unreviewed content transport')
     else:
-        require(remote == 'fixture' and re.fullmatch(r'http://127\.0\.0\.1:[0-9]+/primary/', url)
+        require(remote == 'fixture' and re.fullmatch(r'https?://127\.0\.0\.1:[1-9][0-9]{0,4}/primary/', url)
                 and fallback == url.replace('/primary/', '/mirror/'), 'unreviewed content transport')
 
 
@@ -79,6 +79,29 @@ def check_remote(root, remote, url, keyhash, fallback=None, alternate=False):
     require(hashlib.sha256(keyring.read_bytes()).hexdigest() == keyhash, 'remote signing key changed')
 
 
+def register_remote(root, remote, url, key):
+    # Flatpak's remote-add CLI retrieves extra metadata immediately. Use the
+    # local-only base API so the first network resolution is inside the guard.
+    require(os.geteuid() == 0 and root.is_absolute() and root.is_dir()
+            and not root.is_symlink() and not any(root.iterdir()), 'expected empty isolated installation')
+    if remote == 'flathub':
+        require(url == PRIMARY_URL, 'unexpected remote URL')
+    else:
+        require(remote == 'fixture' and re.fullmatch(r'https?://127\.0\.0\.1:[1-9][0-9]{0,4}/primary/', url),
+                'unexpected fixture URL')
+    require(key.is_file() and not key.is_symlink() and 0 < key.stat().st_size <= 65536, 'invalid local signing key')
+    import gi
+    gi.require_version('Flatpak', '1.0')
+    from gi.repository import Flatpak, Gio, GLib
+    os.environ['DBUS_SESSION_BUS_ADDRESS'] = f'unix:path={root / "forbidden-authenticator-bus"}'
+    installation = Flatpak.Installation.new_for_path(Gio.File.new_for_path(str(root)), False, None)
+    entry = Flatpak.Remote.new(remote)
+    entry.set_url(url)
+    entry.set_gpg_verify(True)
+    entry.set_gpg_key(GLib.Bytes.new(key.read_bytes()))
+    require(installation.add_remote(entry, False, None), 'cannot register local remote')
+
+
 def configure_content(root, remote, url, keyhash, fallback):
     require(root.is_absolute() and root.is_dir() and not root.is_symlink(), 'invalid isolated installation')
     require(remote in ('flathub', 'fixture') and re.fullmatch(r'[0-9a-f]{64}', keyhash), 'invalid remote or keyring hash')
@@ -98,8 +121,8 @@ def set_config(root, key, value=None):
 
 def check_limits():
     fields = dict(line.split(':', 1) for line in Path('/proc/self/status').read_text().splitlines() if ':' in line)
-    require(all(int(fields[key].strip(), 16) == 0 for key in ('CapEff', 'CapPrm', 'CapBnd', 'CapInh', 'CapAmb')),
-            'content process retains capabilities')
+    for key in ('CapEff', 'CapPrm', 'CapBnd', 'CapInh', 'CapAmb'):
+        require(int(fields[key].strip(), 16) == 0, f'content process retains capabilities: {key}')
     require(fields['NoNewPrivs'].strip() == '1', 'no-new-privileges not enforced')
     for kind, bound in ((resource.RLIMIT_AS, ADDRESS_LIMIT), (resource.RLIMIT_FSIZE, FILE_LIMIT),
                         (resource.RLIMIT_CPU, CPU_LIMIT)):
@@ -310,7 +333,10 @@ def run(action, remote, refs):
 
 if __name__ == '__main__':
     try:
-        if sys.argv[1] == 'configure-content' and len(sys.argv) == 4:
+        if sys.argv[1] == 'register-remote' and len(sys.argv) == 4:
+            register_remote(Path(os.environ['FLATPAK_SYSTEM_DIR']), sys.argv[2],
+                            os.environ['FLATPAK_CI_REMOTE_URL'], Path(sys.argv[3]))
+        elif sys.argv[1] == 'configure-content' and len(sys.argv) == 4:
             require(os.geteuid() == 0, 'wrong CI installation scope')
             configure_content(Path(os.environ['FLATPAK_SYSTEM_DIR']), sys.argv[2],
                               os.environ['FLATPAK_CI_REMOTE_URL'], os.environ['FLATPAK_CI_KEYRING_SHA256'], sys.argv[3])

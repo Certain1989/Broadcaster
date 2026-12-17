@@ -54,8 +54,12 @@ printf 'alternate revision\n' > "$work/runtime/usr/share/fixture/payload"
 export_repo "$work/mirror"
 [[ $(ostree --repo="$work/mirror" rev-parse "$ref") != "$expected" ]]
 cp "$work/primary/$object" "$work/original.filez"
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Local signed content fixture' \
+  -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/tls-key.pem" -out "$work/tls-cert.pem" 2>/dev/null
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Unrelated local fixture' \
+  -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/other-key.pem" -out "$work/other-cert.pem" 2>/dev/null
 python3 - "$work" "$object" <<'PY' > "$work/server-output" 2>&1 &
-import http.server, pathlib, sys, urllib.parse
+import http.server, pathlib, ssl, sys, threading, urllib.parse
 root = pathlib.Path(sys.argv[1])
 missing_path = "/primary/" + sys.argv[2]
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -77,6 +81,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if (root / 'deny-summary').exists() and path.startswith(('/primary/summary', '/primary/summaries/')):
             self.send_error(403)
             return
+        for name, match in (('redirect-summary', path.startswith(('/primary/summary', '/primary/summaries/'))),
+                            ('redirect-object', path == missing_path.replace('/primary/', '/mirror/'))):
+            target = root / name
+            if match and target.exists():
+                self.send_response(302)
+                self.send_header('Location', target.read_text().strip())
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+                return
         # Serve a genuinely changed, signed primary snapshot only after the
         # first missing-object response in the drift test. Keep request logs
         # in the original authority namespace; the mirror cannot select refs.
@@ -93,21 +106,41 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().do_GET()
     def log_message(self, fmt, *args):
         pass
-with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
-    (root / 'port').write_text(str(server.server_address[1]))
+class Target(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        with (root / 'target-requests').open('a') as log:
+            log.write(self.path + '\n')
+        self.send_response(200)
+        self.send_header('Content-Length', '0')
+        self.end_headers()
+    def log_message(self, *_):
+        pass
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+ctx.load_cert_chain(root / 'tls-cert.pem', root / 'tls-key.pem')
+with http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server, \
+     http.server.ThreadingHTTPServer(('127.0.0.1', 0), Target) as downgrade, \
+     http.server.ThreadingHTTPServer(('127.0.0.1', 0), Target) as cross:
+    server.socket = ctx.wrap_socket(server.socket, server_side=True)
+    cross.socket = ctx.wrap_socket(cross.socket, server_side=True)
+    for name, target in (('downgrade-port', downgrade), ('cross-port', cross)):
+        (root / name).write_text(str(target.server_port))
+        threading.Thread(target=target.serve_forever, daemon=True).start()
+    (root / 'port').write_text(str(server.server_port))
     server.serve_forever()
 PY
 server_pid=$!
 for _ in {1..100}; do [[ -s "$work/port" ]] && break; kill -0 "$server_pid"; sleep 0.1; done
 [[ -s $work/port ]]
-base="http://127.0.0.1:$(cat "$work/port")"
+base="https://127.0.0.1:$(cat "$work/port")"
 select_installation() {
   export FLATPAK_SYSTEM_DIR="$work/install-$1"
   unset FLATPAK_CI_CONTENT_FALLBACK
   mkdir -p "$FLATPAK_SYSTEM_DIR"
   : > "$work/requests"
-  flatpak remote-add --system --gpg-import="$2" fixture "$base/primary/" || return
   export FLATPAK_CI_REMOTE=fixture FLATPAK_CI_REMOTE_URL="$base/primary/"
+  flatpak_ci_register_remote fixture "$2" || return
+  install -m 0600 "$work/tls-cert.pem" "$FLATPAK_SYSTEM_DIR/ci-fixture-ca.pem"
+  [[ ! -s $work/requests ]] || { echo 'Offline remote registration made a network request' >&2; return 1; }
   export FLATPAK_CI_KEYRING_SHA256=$(sha256sum "$FLATPAK_SYSTEM_DIR/repo/fixture.trustedkeys.gpg" | awk '{print $1}')
   flatpak_ci_configure_content fixture "$base/mirror/" || return
 }
@@ -160,6 +193,46 @@ negative() {
   echo "CONTENT_ORACLE: $1"
 }
 positive primary
+# Both native clients must reject redirects without reaching the benign target.
+for kind in downgrade cross; do
+  case "$kind" in
+    downgrade) target="http://127.0.0.1:$(cat "$work/downgrade-port")/target" ;;
+    cross) target="https://127.0.0.1:$(cat "$work/cross-port")/target" ;;
+  esac
+  : > "$work/target-requests"
+  select_installation "tls-primary-$kind" "$work/public-key.gpg"
+  printf '%s\n' "$target" > "$work/redirect-summary"
+  set +e
+  flatpak_ci_install fixture "$ref" > "$work/result" 2>&1
+  result=$?
+  set -e
+  cat "$work/result"
+  [[ $result == 78 && ! -s $work/target-requests ]]
+  grep -F 'CI metadata transport policy rejected redirect' "$work/result"
+  if flatpak info --system --show-commit "$ref" || grep -q '^/mirror/' "$work/requests"; then exit 1; fi
+  rm "$work/redirect-summary"
+  echo "CONTENT_ORACLE: tls-primary-$kind"
+  rm "$work/primary/$object"
+  printf '%s\n' "$target" > "$work/redirect-object"
+  negative "tls-content-$kind" 'HTTP 302'
+  [[ ! -s $work/target-requests ]]
+  rm "$work/redirect-object"
+  cp "$work/original.filez" "$work/primary/$object"
+done
+select_installation tls-untrusted-cert "$work/public-key.gpg"
+install -m 0600 "$work/other-cert.pem" "$FLATPAK_SYSTEM_DIR/ci-fixture-ca.pem"
+set +e
+flatpak_ci_install fixture "$ref" > "$work/result" 2>&1
+result=$?
+set -e
+cat "$work/result"
+[[ $result == 78 && ! -s $work/requests ]]
+grep -Ei 'certificate|SSL|TLS' "$work/result"
+if flatpak info --system --show-commit "$ref"; then exit 1; fi
+echo 'CONTENT_ORACLE: tls-untrusted-cert'
+# Restore the primary installation for the existing no-op update test.
+export FLATPAK_SYSTEM_DIR="$work/install-primary"
+export FLATPAK_CI_KEYRING_SHA256=$(sha256sum "$FLATPAK_SYSTEM_DIR/repo/fixture.trustedkeys.gpg" | awk '{print $1}')
 # An unchanged signed update is legitimate, but the installed ref cannot
 # stand in for an unavailable authoritative summary/index.
 : > "$work/requests"

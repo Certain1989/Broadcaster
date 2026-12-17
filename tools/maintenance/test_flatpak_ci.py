@@ -31,7 +31,7 @@ case "$name" in
   dbus-run-session) export DBUS_SESSION_BUS_ADDRESS=unix:path=/fixture-bus; shift; exec "$@" ;;
   xvfb-run) export DISPLAY=:99; shift; exec "$@" ;;
   flatpak-builder) for last in "$@"; do :; done; cp "$last" "$GENERATED_MANIFEST" ;;
-  curl) exit 0 ;;
+  curl) printf 200 ;;
   python3)
     case "$1" in
       */flatpak-ci-flathub.py)
@@ -101,7 +101,8 @@ class FlatpakCIContractTests(unittest.TestCase):
         platform_ref = f'runtime/org.gnome.Platform/{ARCH}/51'
         ext = f'runtime/org.freedesktop.Sdk.Extension.rust-stable/{ARCH}/26.08'
         script = str(self.root / 'build-aux/flatpak-ci-transaction.py')
-        self.assertEqual(cmds, [['python3', script, 'install', 'flathub', sdk, platform_ref],
+        self.assertEqual(cmds, [['python3', script, 'register-remote', 'flathub', str(self.root / 'fresh-installation/flathub.gpg')],
+                                ['python3', script, 'install', 'flathub', sdk, platform_ref],
                                 ['python3', script, 'install', 'flathub', ext],
                                 ['python3', script, 'update', 'flathub', sdk, platform_ref, ext]])
         self.assertIn('FLATPAK_SYSTEM_DIR=', (self.root / 'env').read_text())
@@ -140,7 +141,7 @@ class FlatpakCIContractTests(unittest.TestCase):
         fixture.parent.mkdir(parents=True)
         fixture.write_text('#!/bin/sh\nname=${0##*/}\necho "$name" >> "$STAGE_LOG"\n'
                            '[ "$name" != "${FAIL_STAGE:-}" ] || exit 1\n'
-                           'for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature; do\n'
+                           'for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature tls-primary-downgrade tls-primary-cross tls-content-downgrade tls-content-cross tls-untrusted-cert; do\n'
                            '  echo "CONTENT_ORACLE: $oracle"\ndone\n')
         for profile in ('devel', 'production'):
             stage_log.write_text('')

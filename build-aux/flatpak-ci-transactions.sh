@@ -17,6 +17,11 @@ flatpak_ci_check_refs() {
   done
 }
 
+flatpak_ci_register_remote() {
+  [[ $# == 2 ]] || return 2
+  timeout --kill-after=5s 45s python3 "$flatpak_ci_helper" register-remote "$1" "$2"
+}
+
 flatpak_ci_configure_content() {
   [[ $# == 2 ]] || return 2
   python3 "$flatpak_ci_helper" configure-content "$1" "$2" || return
@@ -34,9 +39,16 @@ flatpak_ci_run() {
       for name in ci-home ci-tmp ci-runtime; do
         [[ -d $root/$name && ! -L $root/$name ]]
       done
+      fixture_args=()
+      if [[ $FLATPAK_CI_REMOTE_URL =~ ^https://127\.0\.0\.1:[1-9][0-9]{0,4}/primary/$ ]]; then
+        [[ -f $root/ci-fixture-ca.pem && ! -L $root/ci-fixture-ca.pem ]]
+        fixture_args=(FLATPAK_CI_FIXTURE_CA=/installation/ci-fixture-ca.pem)
+      fi
       canary=$(mktemp "$(dirname "$root")/ci-outside-XXXXXXXX")
       trap 'rm -f -- "$canary"' EXIT
       printf 'outside installation\n' > "$canary"
+      # The trusted setpriv launcher alone retains SETPCAP to clear the
+      # bounding set before exec. The acquisition process has no capabilities.
       timeout --kill-after=10s 600s /usr/bin/env -i PATH=/usr/bin:/bin LANG=C.UTF-8 \
         HOME=/installation/ci-home TMPDIR=/tmp XDG_RUNTIME_DIR=/installation/ci-runtime \
         FLATPAK_SYSTEM_DIR=/installation FLATPAK_CI_REMOTE_URL="$FLATPAK_CI_REMOTE_URL" \
@@ -44,7 +56,7 @@ flatpak_ci_run() {
         FLATPAK_CI_HOST_MNT_NS="$(readlink /proc/self/ns/mnt)" FLATPAK_CI_HOST_PID_NS="$(readlink /proc/self/ns/pid)" \
         FLATPAK_CI_HOST_IPC_NS="$(readlink /proc/self/ns/ipc)" FLATPAK_CI_OUTSIDE_CANARY="$canary" \
         FLATPAK_CI_HOST_WORKSPACE="${GITHUB_WORKSPACE:-}" FLATPAK_CI_HOST_TEMP="${RUNNER_TEMP:-}" \
-        /usr/bin/bwrap --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session --cap-drop ALL \
+        "${fixture_args[@]}" /usr/bin/bwrap --unshare-pid --unshare-ipc --unshare-uts --die-with-parent --new-session --cap-drop ALL --cap-add CAP_SETPCAP \
         --ro-bind /usr /usr --symlink usr/bin /bin --symlink usr/sbin /sbin \
         --symlink usr/lib /lib --symlink usr/lib64 /lib64 \
         --ro-bind /etc/passwd /etc/passwd --ro-bind /etc/group /etc/group \
@@ -56,7 +68,7 @@ flatpak_ci_run() {
         --ro-bind "$flatpak_ci_helper" /transaction.py --bind "$root" /installation \
         --bind "$root/ci-tmp" /tmp --dir /var --symlink /tmp /var/tmp --dir /run \
         --proc /proc --remount-ro /proc --dev /dev --chdir /installation --remount-ro / -- \
-        /usr/bin/setpriv --no-new-privs \
+        /usr/bin/setpriv --bounding-set=-all --inh-caps=-all --ambient-caps=-all --no-new-privs \
         /usr/bin/prlimit --as=6442450944:6442450944 --fsize=2147483648:2147483648 --cpu=600:600 -- \
         /usr/bin/python3 /transaction.py "$@" </dev/null
     )

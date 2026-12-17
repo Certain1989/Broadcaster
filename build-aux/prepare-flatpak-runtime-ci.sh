@@ -32,12 +32,14 @@ mkdir -p "$FLATPAK_SYSTEM_DIR"
 # Import only the reviewed official key, using the reviewed stable URL.
 # Fetch metadata over HTTPS; do not apply arbitrary descriptor options.
 policy="$(dirname "${BASH_SOURCE[0]}")/flatpak-ci-flathub.py"
-timeout --kill-after=5s 60s curl --fail --show-error --silent --location --proto '=https' --proto-redir '=https' \
-  --connect-timeout 10 --max-time 45 --max-filesize 65536 --output "$work/flathub.flatpakrepo" https://dl.flathub.org/repo/flathub.flatpakrepo
+descriptor_status=$(timeout --kill-after=5s 60s curl --fail --show-error --silent --noproxy '*' --proto '=https' --proto-redir '=https' \
+  --connect-timeout 10 --max-time 45 --max-filesize 65536 --write-out '%{http_code}' \
+  --output "$work/flathub.flatpakrepo" https://dl.flathub.org/repo/flathub.flatpakrepo)
+[[ $descriptor_status == 200 ]] || { echo 'Unexpected Flathub descriptor status' >&2; exit 1; }
 export FLATPAK_CI_REMOTE=flathub
 FLATPAK_CI_REMOTE_URL=$(python3 "$policy" descriptor "$work/flathub.flatpakrepo" "$work/flathub.gpg")
 export FLATPAK_CI_REMOTE_URL
-timeout --kill-after=5s 90s flatpak remote-add --system --gpg-import="$work/flathub.gpg" flathub "$FLATPAK_CI_REMOTE_URL"
+flatpak_ci_register_remote flathub "$work/flathub.gpg"
 FLATPAK_CI_KEYRING_SHA256=$(python3 "$policy" keyring "$FLATPAK_SYSTEM_DIR/repo/flathub.trustedkeys.gpg" "$work/flathub.gpg")
 export FLATPAK_CI_KEYRING_SHA256
 flatpak_ci_install flathub "$sdk" "$platform"

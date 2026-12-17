@@ -168,6 +168,17 @@ jobs:
           git -C source diff --full-index --no-ext-diff --no-renames --no-color --src-prefix=a/ --dst-prefix=b/ "$before" "$change" -- src/libostree/ostree-core.c tests/test-basic-c.c > archive-validation.patch
           printf '%s  %s\n' b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae archive-validation.patch | sha256sum -c -
           echo 'ARCHIVE_PATCH_ORACLE: exact signed-merge postimages and reviewed patch digest'
+      - name: Verify the immutable Flatpak release identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          timeout --kill-after=5s 45s gh api repos/flatpak/flatpak/releases/tags/1.18.6 | python3 -c '
+          import json, sys
+          release = json.load(sys.stdin)
+          assert release["immutable"] and release["tag_name"] == "1.18.6"
+          assert any(a["name"] == "flatpak-1.18.6.tar.xz" and a["digest"] == "sha256:a822afacfc3a36196dbf7fa567f8d366114779564146903fceef0805b5147a14" for a in release["assets"])
+          '
       - name: Retain verified official release archive and upstream patch
         if: success() && steps.provenance.outputs.verified == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -205,7 +216,7 @@ jobs:
           for repo in fedora updates; do
             dnf_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
           done
-          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y --refresh install rpm-build cpio ca-certificates
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y --refresh install rpm-build cpio ca-certificates git python3
           timeout --kill-after=10s 90s dnf5 "${dnf_args[@]}" repoquery --available --latest-limit=1 --queryformat='%{name} %{evr} %{arch} %{sourcerpm} %{repoid}' ostree ostree-libs flatpak flatpak-builder
           mkdir -p "$GITHUB_WORKSPACE/ostree-recipe-evidence"
           cd "$GITHUB_WORKSPACE/ostree-recipe-evidence"
@@ -230,6 +241,22 @@ jobs:
           rpm2cpio "${rpms[0]}" | (cd recipe; cpio --extract --make-directories --no-absolute-filenames --quiet)
           find recipe -maxdepth 1 -type f -printf '%f\n' | sort
           cat recipe/ostree.spec
+          timeout --kill-after=10s 150s dnf5 "${source_args[@]}" download --srpm --destdir=. flatpak
+          flatpak_srpm='flatpak-1.19.0^really1.18.6-1.fc45.src.rpm'
+          rpmkeys --checksig --verbose "$flatpak_srpm" | tee flatpak-signature.txt
+          grep -Ei 'signature.*4f50a6114cd5c6976a7f1179655a4b02f577861e: OK' flatpak-signature.txt
+          printf '%s  %s\n' 4a79e57e067e89623bac536aa7e4c4a0e15215e4809aef05b63d3145c8573902 "$flatpak_srpm" | sha256sum -c -
+          test "$(rpm -qp --qf '%{SOURCEPACKAGE}' "$flatpak_srpm")" = 1
+          mkdir flatpak-recipe
+          rpm2cpio "$flatpak_srpm" | (cd flatpak-recipe; cpio --extract --make-directories --no-absolute-filenames --quiet)
+          test "$(find flatpak-recipe -maxdepth 1 -type f | wc -l)" = 3
+          (cd flatpak-recipe; sha256sum -c <<'HASHES'
+          a822afacfc3a36196dbf7fa567f8d366114779564146903fceef0805b5147a14  flatpak-1.18.6.tar.xz
+          ae9e062276fc4cbb03d2600a9c10b7dfb32c299a6762336fffea94e2210288f5  flatpak-add-fedora-repos.service
+          cb63b447492be0fc5930b6196b2bed2a068bbfadfecd18ef118cd671b7b9fd45  flatpak.spec
+          HASHES
+          )
+          if grep -Eq '^Patch[0-9]*:' flatpak-recipe/flatpak.spec; then exit 1; fi
           df -h .
       - name: Download the same-run verified upstream source
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -237,6 +264,10 @@ jobs:
           name: ostree-ci-source-${{ github.run_attempt }}
           digest-mismatch: error
           path: ostree-recipe-evidence/upstream
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          path: probe-source
       - name: Resolve signed Fedora build dependencies and construct RPMs without installing them
         shell: bash
         run: |
@@ -257,19 +288,32 @@ jobs:
           timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y install dnf5-plugins gcc gcc-c++ which findutils diffutils patch tar xz shadow-utils util-linux time strace
           timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y builddep ./ostree-2026.4-1.fc45.src.rpm
           rpm -qa --qf '%{NAME}-%{VERSION}-%{RELEASE}.%{ARCH}\n' | sort > installed-build-dependencies.txt
+          timeout --kill-after=10s 240s dnf5 "${dnf_args[@]}" -y builddep './flatpak-1.19.0^really1.18.6-1.fc45.src.rpm'
+          timeout --kill-after=10s 120s dnf5 "${dnf_args[@]}" -y install openssl pkgconf-pkg-config libcurl-devel
+          git config --global --add safe.directory "$GITHUB_WORKSPACE/probe-source"
+          test "$(git -C "$GITHUB_WORKSPACE/probe-source" rev-parse HEAD)" = "$GITHUB_SHA"
+          policy="$GITHUB_WORKSPACE/probe-source/build-aux/ci-transport"
+          (cd "$policy"; sha256sum -c <<'HASHES'
+          0b367254d3f7fe116beaf0e6a59272988658b024b7bd9db342d937f0d8ccdc64  http-policy.h
+          cb6f8393f9603ca6c9b3947299ddf08966395fd89d88bfe934279f8c858f31ad  apply-policy.py
+          9dfe2bd32da7b3a2b9e56d9826c42b8c93bb17c60a3c924770044bb3f579a79b  test-http-policy.py
+          HASHES
+          )
+          timeout --kill-after=5s 120s python3 "$policy/test-http-policy.py" | tee http-policy.log
           useradd --create-home --home-dir /var/tmp/ostreebuild ostreebuild
           top=/var/tmp/ostreebuild/rpmbuild
           install -d -o ostreebuild -g ostreebuild "$top"/{SOURCES,SPECS}
           # Upstream PR 3707, Usama Khan, LGPL-2.0-or-later. Drop when a
           # qualified official release includes the exact archive validation.
-          sed -e 's/^Version: 2026\.4$/Version: 2026.7/' -e 's/^Release: %autorelease$/Release: 0.2.ci%{?dist}/' \
-            -e '/^Source0:/a Patch0: archive-validation.patch' \
-            -e '/^%autosetup -Sgit -n libostree-%{version}$/a test "$(git hash-object src/libostree/ostree-core.c)" = 11fe0ba63569bbdb58b04e973556049add72f85f\ntest "$(git hash-object tests/test-basic-c.c)" = a0b9c3b8f02ab522d7a790c75944c9b4c06eff1c' \
+          sed -e 's/^Version: 2026\.4$/Version: 2026.7/' -e 's/^Release: %autorelease$/Release: 0.3.ci%{?dist}/' \
+            -e '/^Source0:/a Patch0: archive-validation.patch\nSource1: apply-policy.py\nSource2: http-policy.h' \
+            -e '/^%autosetup -Sgit -n libostree-%{version}$/a test "$(git hash-object src/libostree/ostree-core.c)" = 11fe0ba63569bbdb58b04e973556049add72f85f\ntest "$(git hash-object tests/test-basic-c.c)" = a0b9c3b8f02ab522d7a790c75944c9b4c06eff1c\npython3 %{SOURCE1} ostree .' \
             recipe/ostree.spec > "$top/SPECS/ostree.spec"
           grep -Fx 'Version: 2026.7' "$top/SPECS/ostree.spec"
-          grep -Fx 'Release: 0.2.ci%{?dist}' "$top/SPECS/ostree.spec"
+          grep -Fx 'Release: 0.3.ci%{?dist}' "$top/SPECS/ostree.spec"
           diff -u recipe/ostree.spec "$top/SPECS/ostree.spec" || test "$?" -eq 1
-          cp upstream/libostree-2026.7.tar.xz upstream/archive-validation.patch "$top/SOURCES/"
+          grep -Fx 'python3 %{SOURCE1} ostree .' "$top/SPECS/ostree.spec"
+          cp upstream/libostree-2026.7.tar.xz upstream/archive-validation.patch "$policy/apply-policy.py" "$policy/http-policy.h" "$top/SOURCES/"
           chown -R ostreebuild:ostreebuild "$top"
           # The verified release includes both submodules, so autogen needs no source fetch.
           df -h .
@@ -290,11 +334,39 @@ jobs:
           done
           arch=$(uname -m)
           test "${#built[@]}" -eq 9
+          # Rebuild the signed Fedora Flatpak recipe with only the opt-in HTTP
+          # source transformation and an incremented local release.
+          top2=/var/tmp/ostreebuild/flatpak-rpmbuild
+          install -d -o ostreebuild -g ostreebuild "$top2"/{SOURCES,SPECS}
+          sed -e 's/^Release:.*%autorelease$/Release: 1.1.ci%{?dist}/' \
+            -e '/^Source0:/a Source2: apply-policy.py\nSource3: http-policy.h' \
+            -e '/^%autosetup -n flatpak-%{real_flatpak_version} -p1$/a python3 %{SOURCE2} flatpak .' \
+            flatpak-recipe/flatpak.spec > "$top2/SPECS/flatpak.spec"
+          grep -Fx 'Release: 1.1.ci%{?dist}' "$top2/SPECS/flatpak.spec"
+          grep -Fx 'python3 %{SOURCE2} flatpak .' "$top2/SPECS/flatpak.spec"
+          diff -u flatpak-recipe/flatpak.spec "$top2/SPECS/flatpak.spec" || test "$?" -eq 1
+          cp flatpak-recipe/flatpak-1.18.6.tar.xz flatpak-recipe/flatpak-add-fedora-repos.service "$policy/apply-policy.py" "$policy/http-policy.h" "$top2/SOURCES/"
+          chown -R ostreebuild:ostreebuild "$top2"
+          /usr/bin/time -v timeout --kill-after=15s 720s runuser -u ostreebuild -- env -i HOME=/var/tmp/ostreebuild PATH=/usr/bin:/bin LANG=C.UTF-8 strace -f -qq -e trace=network -o "$top2/network.log" rpmbuild -ba --define "_topdir $top2" "$top2/SPECS/flatpak.spec" 2>&1 | tee flatpak-build.log
+          cp "$top2/network.log" flatpak-build-network.log
+          if grep -E 'socket\(AF_INET|sa_family=AF_INET' flatpak-build-network.log; then exit 1; fi
+          echo 'BUILD_NETWORK_ORACLE: Flatpak no IPv4 or IPv6 socket operations observed'
+          for name in flatpak flatpak-libs flatpak-session-helper flatpak-devel flatpak-tests flatpak-selinux; do
+            pkgarch=$arch
+            if [[ $name == flatpak-selinux ]]; then pkgarch=noarch; fi
+            cp "$top2/RPMS/$pkgarch/$name-1.19.0^really1.18.6-1.1.ci.fc45.$pkgarch.rpm" built-rpms/
+          done
+          built=(built-rpms/*.rpm)
+          test "${#built[@]}" -eq 15
           (cd built-rpms; export LC_ALL=C; sha256sum -- *.rpm > SHA256SUMS)
           printf '%s\n' "source=$GITHUB_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" "arch=$arch" \
             'upstream=43e0295e869927edfd41e7cb9cdf5ca8f8515a6f1460af4b381f1f701168494c' \
             'recipe=4eb34e702cbd28c59fd6a21ea2158d3fd35a722bc12bf467bcab98df01a89785' \
-            'patch=b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae' > built-rpms/PROVENANCE
+            'patch=b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae' \
+            'flatpak_recipe=4a79e57e067e89623bac536aa7e4c4a0e15215e4809aef05b63d3145c8573902' \
+            'flatpak_upstream=a822afacfc3a36196dbf7fa567f8d366114779564146903fceef0805b5147a14' \
+            'http_policy=0b367254d3f7fe116beaf0e6a59272988658b024b7bd9db342d937f0d8ccdc64' \
+            'http_transform=cb6f8393f9603ca6c9b3947299ddf08966395fd89d88bfe934279f8c858f31ad' > built-rpms/PROVENANCE
       - name: Retain exact-run architecture RPM set
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -311,6 +383,10 @@ jobs:
             ostree-recipe-evidence/installed-build-dependencies.txt
             ostree-recipe-evidence/rpm-build.log
             ostree-recipe-evidence/rpm-build-network.log
+            ostree-recipe-evidence/flatpak-build.log
+            ostree-recipe-evidence/flatpak-build-network.log
+            ostree-recipe-evidence/flatpak-signature.txt
+            ostree-recipe-evidence/http-policy.log
           if-no-files-found: warn
           retention-days: 7
 
@@ -356,6 +432,9 @@ jobs:
           readelf -d "$lib" | grep -F 'libostree-1.so.1'
           readelf --dyn-syms --wide "$lib" | awk '$7 != "UND" && $8 ~ /@+LIBOSTREE_/ {print $8}' | sort -u > "$GITHUB_WORKSPACE/old-symbols.txt"
           test -s "$GITHUB_WORKSPACE/old-symbols.txt"
+          flatlib=$(rpm -ql flatpak-libs | grep -E '/libflatpak\.so\.0$')
+          readelf --dyn-syms --wide "$flatlib" | awk '$7 != "UND" && $8 ~ /^flatpak_/ {print $8}' | sort -u > "$GITHUB_WORKSPACE/old-flatpak-symbols.txt"
+          test -s "$GITHUB_WORKSPACE/old-flatpak-symbols.txt"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -373,7 +452,7 @@ jobs:
           scratch=$(mktemp -d)
           trap 'rm -rf -- "$scratch"' EXIT
           cp -a candidate/built-rpms "$scratch/tampered"
-          base="ostree-2026.7-0.2.ci.fc45.$(uname -m).rpm"
+          base="ostree-2026.7-0.3.ci.fc45.$(uname -m).rpm"
           printf x >> "$scratch/tampered/$base"
           if bash "$installer" verify "$scratch/tampered"; then exit 1; fi
           echo 'NEGATIVE: modified RPM rejected'
@@ -385,7 +464,7 @@ jobs:
           cp "$scratch/extra/$base" "$scratch/extra/unexpected.rpm"
           if bash "$installer" verify "$scratch/extra"; then exit 1; fi
           echo 'NEGATIVE: unexpected RPM rejected'
-          for field in source attempt arch patch; do
+          for field in source attempt arch patch flatpak_recipe flatpak_upstream http_policy http_transform; do
             cp -a candidate/built-rpms "$scratch/$field"
             sed -i "s/^$field=.*/$field=wrong/" "$scratch/$field/PROVENANCE"
             if bash "$installer" verify "$scratch/$field"; then exit 1; fi
@@ -421,7 +500,14 @@ jobs:
           readelf --dyn-syms --wide "$lib" | awk '$7 != "UND" && $8 ~ /@+LIBOSTREE_/ {print $8}' | sort -u > "$GITHUB_WORKSPACE/new-symbols.txt"
           comm -23 "$GITHUB_WORKSPACE/old-symbols.txt" "$GITHUB_WORKSPACE/new-symbols.txt" | tee "$GITHUB_WORKSPACE/missing-symbols.txt"
           test ! -s "$GITHUB_WORKSPACE/missing-symbols.txt"
-          echo 'ABI: no missing versioned OSTree exports; actual Fedora client linkage verified'
+          flatlib=$(rpm -ql flatpak-libs | grep -E '/libflatpak\.so\.0$')
+          readelf -d "$flatlib" | grep -F 'libflatpak.so.0'
+          readelf -lW "$flatlib" | grep -F GNU_RELRO
+          readelf -d "$flatlib" | grep -F BIND_NOW
+          readelf --dyn-syms --wide "$flatlib" | awk '$7 != "UND" && $8 ~ /^flatpak_/ {print $8}' | sort -u > "$GITHUB_WORKSPACE/new-flatpak-symbols.txt"
+          comm -23 "$GITHUB_WORKSPACE/old-flatpak-symbols.txt" "$GITHUB_WORKSPACE/new-flatpak-symbols.txt" | tee "$GITHUB_WORKSPACE/missing-flatpak-symbols.txt"
+          test ! -s "$GITHUB_WORKSPACE/missing-flatpak-symbols.txt"
+          echo 'ABI: no missing OSTree or Flatpak exports; actual Fedora client linkage verified'
       - name: Exercise upstream signed-pull and delta-signature tests
         if: ${{ !cancelled() && steps.admitted-rpms.outcome == 'success' }}
         shell: bash
