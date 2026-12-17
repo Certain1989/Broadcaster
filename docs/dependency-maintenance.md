@@ -29,7 +29,7 @@ rather than assuming the system SQLite version applies.
 
 ## Native CI build environment
 
-The Fedora 45 native candidate uses a common digest-pinned official Quay
+The Fedora 45 native CI environment uses a common digest-pinned official Quay
 image and signed Fedora release/stable updates, with no Rawhide or testing
 repositories. The shared preparation script logs the installed RPM closure
 and toolchain; native compiler caches include the closure hash, compiler
