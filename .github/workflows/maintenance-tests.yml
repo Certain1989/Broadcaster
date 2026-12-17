@@ -44,8 +44,7 @@ jobs:
               assert 'zypper ' not in job
               assert 'build-aux/build-flatpak-ci.sh' in job
               assert 'build-aux/test-flatpak-package.sh' in job
-              assert job.index('run: bash build-aux/prepare-flatpak-ci.sh ') < job.index('run: bash build-aux/prepare-flatpak-runtime-ci.sh ') < job.index('run: bash build-aux/build-flatpak-ci.sh ')
-              assert 'Require independent content-transport admission' not in job
+              assert job.index('run: bash build-aux/prepare-flatpak-ci.sh ') < job.index('Require independent content-transport admission') < job.index('run: bash build-aux/prepare-flatpak-runtime-ci.sh ') < job.index('run: bash build-aux/build-flatpak-ci.sh ')
               return image, step
           assert bootstrap('.github/workflows/ci.yaml') == bootstrap('.github/workflows/release.yaml'), 'Flatpak bootstrap drift'
           PY

@@ -9,7 +9,7 @@ set -euo pipefail
 [[ $# == 1 && -f $1 ]]
 # The production path must never inherit fixture trust or a caller-selected
 # content transport. Only the exact reviewed URL is enabled below.
-[[ ! -v FLATPAK_CI_FIXTURE_CA && ! -v FLATPAK_CI_CONTENT_FALLBACK ]]
+[[ ! -v FLATPAK_CI_FIXTURE_CA && ! -v FLATPAK_CI_CONTENT_FALLBACK && ! -v FLATPAK_CI_RETRY_OBJECT ]]
 manifest=$1
 source "$(dirname "${BASH_SOURCE[0]}")/flatpak-ci-transactions.sh"
 # Changes to the dependency shape require deliberate review, not an implicit

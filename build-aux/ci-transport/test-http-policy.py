@@ -89,10 +89,26 @@ def main():
                 assert p.returncode == result, (kind, uri, result, p.returncode, p.stdout, p.stderr)
                 return p.stdout
 
+            selected = oid + '.filez'
+            retry = dict(env, FLATPAK_CI_RETRY_OBJECT=selected)
+            env.pop('FLATPAK_CI_RETRY_OBJECT', None)
             run('metadata', primary + 'summary.idx', 0)
-            run('content', mirror + oid + '.filez', 0)
-            assert len(seen) == 2
-            for kind, uri in [('metadata', mirror + oid + '.commit'),
+            run('content', primary + selected, 0)
+            run('content', primary + selected, 0, retry)
+            run('metadata', primary + selected, 0, retry)
+            other = 'objects/de/' + 'f' * 62 + '.filez'
+            run('content', primary + other, 0, retry)
+            for suffix in ('.commit', '.dirtree', '.dirmeta', '.commitmeta'):
+                run('content', primary + oid + suffix, 0, retry)
+            assert [path for _, path in seen] == [
+                '/primary/summary.idx', '/primary/' + selected, '/mirror/' + selected,
+                '/primary/' + selected, '/primary/' + other,
+                *('/primary/' + oid + s for s in ('.commit', '.dirtree', '.dirmeta', '.commitmeta'))]
+            count = len(seen)
+            for kind, uri in [('content', mirror + selected),
+                              ('content', mirror + other),
+                              ('metadata', mirror + selected),
+                              ('metadata', mirror + oid + '.commit'),
                               ('content', mirror + oid + '.commitmeta'),
                               ('content', mirror + 'summary.idx'),
                               ('content', primary + '../outside'),
@@ -101,9 +117,12 @@ def main():
                               ('content', primary + 'summary.idx?x=1'),
                               ('content', base + '/unapproved/object'),
                               ('content', f'https://127.0.0.1:{servers[1].server_port}/primary/summary.idx')]:
-                run(kind, uri, 78)
-            assert len(seen) == 2, seen
-            print('HTTP_POLICY_ORACLE: exact primary and hashed alternate path; direct unapproved URLs denied before request')
+                run(kind, uri, 78, retry)
+            for invalid in ('', oid + '.commit', oid.upper() + '.filez', selected + '?q=1',
+                            mirror + selected, '../' + selected):
+                run('content', primary + selected, 78, dict(env, FLATPAK_CI_RETRY_OBJECT=invalid))
+            assert len(seen) == count, seen
+            print('HTTP_POLICY_ORACLE: only selected ordinary filez routed; other content and metadata primary; direct alternate and malformed selectors denied')
             for i, target in enumerate([f'http://127.0.0.1:{servers[2].server_port}/target',
                                         f'https://127.0.0.1:{servers[1].server_port}/target',
                                         primary + 'target']):
@@ -112,6 +131,12 @@ def main():
                 count = len(seen)
                 assert 'status=302' in run('metadata', base + path, 1)
                 assert seen[count:] == [(servers[0].server_port, path)]
+                mirror_path = '/mirror/' + selected
+                redirects[mirror_path] = target
+                count = len(seen)
+                assert 'status=302' in run('content', primary + selected, 1, retry)
+                assert seen[count:] == [(servers[0].server_port, mirror_path)]
+                del redirects[mirror_path]
             print('HTTP_POLICY_ORACLE: TLS positive; downgrade, cross-destination and same-destination redirects not followed')
             no_ca = dict(env, FLATPAK_CI_FIXTURE_CA=str(work / 'absent.pem'))
             count = len(seen)

@@ -294,9 +294,9 @@ jobs:
           test "$(git -C "$GITHUB_WORKSPACE/probe-source" rev-parse HEAD)" = "$GITHUB_SHA"
           policy="$GITHUB_WORKSPACE/probe-source/build-aux/ci-transport"
           (cd "$policy"; sha256sum -c <<'HASHES'
-          0b367254d3f7fe116beaf0e6a59272988658b024b7bd9db342d937f0d8ccdc64  http-policy.h
+          160f82f88855876c682d4171556feb6a1e296489edd6b0988de0f6901a277307  http-policy.h
           cb6f8393f9603ca6c9b3947299ddf08966395fd89d88bfe934279f8c858f31ad  apply-policy.py
-          9dfe2bd32da7b3a2b9e56d9826c42b8c93bb17c60a3c924770044bb3f579a79b  test-http-policy.py
+          1bfbb982eaaea6eed7181eeb4e7e666590f00b32eca4cd0ecef1fa39766b16b1  test-http-policy.py
           HASHES
           )
           timeout --kill-after=5s 120s python3 "$policy/test-http-policy.py" | tee http-policy.log
@@ -365,7 +365,7 @@ jobs:
             'patch=b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae' \
             'flatpak_recipe=4a79e57e067e89623bac536aa7e4c4a0e15215e4809aef05b63d3145c8573902' \
             'flatpak_upstream=a822afacfc3a36196dbf7fa567f8d366114779564146903fceef0805b5147a14' \
-            'http_policy=0b367254d3f7fe116beaf0e6a59272988658b024b7bd9db342d937f0d8ccdc64' \
+            'http_policy=160f82f88855876c682d4171556feb6a1e296489edd6b0988de0f6901a277307' \
             'http_transform=cb6f8393f9603ca6c9b3947299ddf08966395fd89d88bfe934279f8c858f31ad' > built-rpms/PROVENANCE
       - name: Retain exact-run architecture RPM set
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

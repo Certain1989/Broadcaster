@@ -156,7 +156,7 @@ class FlatpakCIContractTests(unittest.TestCase):
             self.assertFalse((self.root / 'env').exists())
 
     def test_runtime_preparation_rejects_inherited_transport(self):
-        for key in ('FLATPAK_CI_FIXTURE_CA', 'FLATPAK_CI_CONTENT_FALLBACK'):
+        for key in ('FLATPAK_CI_FIXTURE_CA', 'FLATPAK_CI_CONTENT_FALLBACK', 'FLATPAK_CI_RETRY_OBJECT'):
             self.env[key] = 'unreviewed'
             self.run_script('build-aux/prepare-flatpak-runtime-ci.sh', self.manifest, good=False)
             self.assertFalse(any(c[0] in ('python3', 'curl', 'flatpak') for c in self.commands()))
@@ -197,7 +197,7 @@ class FlatpakCIContractTests(unittest.TestCase):
         fixture.parent.mkdir(parents=True)
         fixture.write_text('#!/bin/sh\nname=${0##*/}\necho "$name" >> "$STAGE_LOG"\n'
                            '[ "$name" != "${FAIL_STAGE:-}" ] || exit 1\n'
-                           'for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature tls-primary-downgrade tls-primary-cross tls-content-downgrade tls-content-cross tls-untrusted-cert; do\n'
+                           'for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature tls-primary-downgrade tls-primary-cross tls-content-downgrade tls-content-cross tls-untrusted-cert exact-object second-missing inherited-selector; do\n'
                            '  echo "CONTENT_ORACLE: $oracle"\ndone\n')
         for profile in ('devel', 'production'):
             stage_log.write_text('')

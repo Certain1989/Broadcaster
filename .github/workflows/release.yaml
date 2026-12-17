@@ -178,6 +178,11 @@ jobs:
           RPM_DIR: ${{ runner.temp }}/ostree-ci-rpms
           ARCH: ${{ matrix.variant.arch }}
         run: bash build-aux/prepare-flatpak-ci.sh production
+      # New exact-object route must be admitted before live content acquisition.
+      - name: Require independent content-transport admission
+        run: |
+          echo "Real runtime acquisition withheld pending exact-object transport qualification" >&2
+          exit 1
       - name: Prepare fresh guarded Flatpak runtime installation
         run: bash build-aux/prepare-flatpak-runtime-ci.sh build-aux/io.github.Certain1989.Broadcaster.json
       - name: Build production Flatpak bundle with packaged tests

@@ -10,6 +10,7 @@ import resource
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -31,6 +32,7 @@ FALLBACK_URL = 'https://mirrors.ustc.edu.cn/flathub/'
 ADDRESS_LIMIT = 6 * 1024**3
 FILE_LIMIT = 2 * 1024**3
 CPU_LIMIT = 600
+RETRY_SELECTOR = 'FLATPAK_CI_RETRY_OBJECT'
 
 
 def validate_content_fallback(remote, url, fallback):
@@ -44,13 +46,14 @@ def validate_content_fallback(remote, url, fallback):
 def primary_missing_object(message, remote, url, ref):
     # The pinned OSTree/Flatpak English diagnostic must identify precisely an
     # ordinary content object on the primary. No metadata/auth/parse retry.
-    return re.fullmatch(
+    match = re.fullmatch(
         rf'While pulling {re.escape(ref)} from remote {re.escape(remote)}: '
-        rf'While fetching {re.escape(url)}objects/[0-9a-f]{{2}}/[0-9a-f]{{62}}\.filez: '
-        r'Server returned HTTP 404', message) is not None
+        rf'While fetching {re.escape(url)}(objects/[0-9a-f]{{2}}/[0-9a-f]{{62}}\.filez): '
+        r'Server returned HTTP 404', message)
+    return match.group(1) if match else None
 
 
-def check_remote(root, remote, url, keyhash, fallback=None, alternate=False):
+def check_remote(root, remote, url, keyhash, fallback=None):
     config = configparser.ConfigParser(interpolation=None, strict=True)
     with (root / 'repo/config').open() as stream:
         config.read_file(stream)
@@ -65,7 +68,7 @@ def check_remote(root, remote, url, keyhash, fallback=None, alternate=False):
     require(not settings.getboolean('xa.oci', fallback=False), 'unexpected OCI remote')
     if fallback:
         validate_content_fallback(remote, url, fallback)
-        require(settings.get('contenturl') == (fallback if alternate else None), 'unexpected content URL')
+        require('contenturl' not in settings, 'unexpected alternate content URL')
         require(not any(k in settings for k in ('metalink', 'proxy', 'gpgkeypath', 'tls-ca-path',
                                                 'tls-client-cert-path', 'tls-client-key-path', 'http-headers')),
                 'unexpected transport or signing override')
@@ -185,7 +188,12 @@ def deny(reason):
     os._exit(78)
 
 
+def reject_inherited_selector():
+    require(RETRY_SELECTOR not in os.environ, 'inherited retry object selector')
+
+
 def run(action, remote, refs):
+    reject_inherited_selector()
     import gi
     gi.require_version('Flatpak', '1.0')
     from gi.repository import Flatpak, Gio
@@ -226,7 +234,13 @@ def run(action, remote, refs):
     before = installed_commits(new_installation())
 
     def attempt(alternate=False, expected_plan=None):
-        check_remote(root, remote, url, keyhash, fallback, alternate)
+        reject_inherited_selector()
+        check_remote(root, remote, url, keyhash, fallback)
+        started = time.monotonic()
+        last_report = started - 30
+        route = 'alternate' if alternate else 'primary'
+        if fallback:
+            print(f'CONTENT_ATTEMPT: {action} {route}', flush=True)
         authority = authoritative_commits(new_installation(), remote, refs) if fallback else None
         if alternate:
             require(authority == expected_plan[1], 'retry plan changed')
@@ -246,7 +260,7 @@ def run(action, remote, refs):
         def check_operations(tx, resolved=False):
             nonlocal plan
             try:
-                check_remote(root, remote, url, keyhash, fallback, alternate)
+                check_remote(root, remote, url, keyhash, fallback)
                 current = {}
                 for op in tx.get_operations():
                     ref, commit, kind = op.get_ref(), op.get_commit(), op.get_operation_type()
@@ -263,6 +277,11 @@ def run(action, remote, refs):
                     if alternate:
                         require(current == expected_plan[0], 'retry plan changed')
                         print('CONTENT_PLAN_ORACLE: identical signed primary commit plan', flush=True)
+                        # Only the ready signal, after exact signed-plan
+                        # equality, can arm the retry's one object selector.
+                        selected = expected_plan[2]
+                        require(os.environ.get(RETRY_SELECTOR) in (None, selected), 'retry selector changed')
+                        os.environ[RETRY_SELECTOR] = selected
                     plan = current
                 return True
             except Exception as exc:
@@ -272,17 +291,33 @@ def run(action, remote, refs):
             nonlocal missing
             # False aborts the transaction. Only the typed exact 404 on an
             # ordinary primary object can authorize one subsequent attempt.
+            missing = None
             if (fallback and not alternate and plan is not None and op.get_ref() in plan
-                    and error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)
-                    and primary_missing_object(error.message, remote, url, op.get_ref())):
-                missing = error.message
-            else:
-                missing = None
+                    and error.matches(Gio.io_error_quark(), Gio.IOErrorEnum.NOT_FOUND)):
+                path = primary_missing_object(error.message, remote, url, op.get_ref())
+                if path:
+                    missing = (error.message, path)
             return False
+
+        def new_operation(_tx, op, progress):
+            ref = op.get_ref()
+            def report(p):
+                nonlocal last_report
+                now = time.monotonic()
+                if now - last_report >= 15:
+                    last_report = now
+                    print(f'CONTENT_PROGRESS: {route} {ref} elapsed={int(now - started)}s '
+                          f'bytes={p.get_bytes_transferred()} percent={p.get_progress()} '
+                          f'estimating={int(p.get_is_estimating())}', flush=True)
+            progress.set_update_frequency(1000)
+            progress.connect('changed', report)
+            report(progress)
 
         transaction.connect('ready-pre-auth', check_operations)
         transaction.connect('ready', lambda tx: check_operations(tx, True))
         transaction.connect('operation-error', operation_error)
+        if fallback:
+            transaction.connect('new-operation', new_operation)
         for ref in refs:
             if action == 'install' and ref not in before:
                 require(transaction.add_install(remote, ref, None), 'cannot queue install')
@@ -290,19 +325,24 @@ def run(action, remote, refs):
                 require(ref in before, 'requested update is not installed')
                 require(transaction.add_update(ref, None, None), 'cannot queue update')
         try:
-            require(transaction.run(None), 'transaction failed')
+            try:
+                require(transaction.run(None), 'transaction failed')
+            finally:
+                if alternate:
+                    os.environ.pop(RETRY_SELECTOR, None)
         except GLib.Error as exc:
-            if (missing is None or exc.message != f'Aborted due to failure ({missing})'
+            if (missing is None or exc.message != f'Aborted due to failure ({missing[0]})'
                     or not plan):
                 raise
-            check_remote(root, remote, url, keyhash, fallback, alternate)
+            check_remote(root, remote, url, keyhash, fallback)
             # Flatpak operations are individually atomic, not collectively
             # atomic. Never retry a partially deployed plan.
             require(installed_commits(new_installation()) == before, 'primary failure partially deployed runtime refs')
             print('CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment', flush=True)
-            print(f'CONTENT_RETRY_OBJECT: {missing}', flush=True)
-            return plan, authority
-        check_remote(root, remote, url, keyhash, fallback, alternate)
+            print(f'CONTENT_RETRY_OBJECT: {missing[0]}', flush=True)
+            return plan, authority, missing[1]
+        reject_inherited_selector()
+        check_remote(root, remote, url, keyhash, fallback)
         after = installed_commits(new_installation())
         require(all(ref in after for ref in refs), 'requested runtime missing')
         if fallback:
@@ -321,15 +361,12 @@ def run(action, remote, refs):
     if plan is not None:
         # Do not use OSTree's in-request mirrorlist retry: v2026.7 appends
         # successful mirror data to a failed primary response body. Use a
-        # fresh transaction and fetcher, with primary summary/signature URL
-        # unchanged, exactly one alternate content URL, and no new authority.
-        key = f'remote "{remote}".contenturl'
-        set_config(root, key, fallback)
-        try:
-            require(attempt(True, plan) is None, 'unexpected additional transport retry')
-        finally:
-            set_config(root, key)
-            check_remote(root, remote, url, keyhash, fallback)
+        # fresh transaction and fetcher. Keep the primary configuration
+        # unchanged, and arm only the exact failed filez after ready-plan
+        # equality. No broad contenturl switch or additional retry.
+        require(attempt(True, plan) is None, 'unexpected additional transport retry')
+        reject_inherited_selector()
+        check_remote(root, remote, url, keyhash, fallback)
 
     if fallback:
         # Only report success after deployment, authority comparison and
@@ -343,6 +380,7 @@ def run(action, remote, refs):
 
 def verify_primary(root, remote, url, keyhash, fallback):
     # Offline final handoff check. No transaction or remote metadata access.
+    reject_inherited_selector()
     require(os.geteuid() == 0 and root.is_absolute() and root.is_dir()
             and not root.is_symlink(), 'invalid isolated installation')
     require(remote == 'flathub' and fallback == FALLBACK_URL
@@ -354,6 +392,7 @@ def verify_primary(root, remote, url, keyhash, fallback):
 
 if __name__ == '__main__':
     try:
+        reject_inherited_selector()
         if sys.argv[1] == 'register-remote' and len(sys.argv) == 4:
             register_remote(Path(os.environ['FLATPAK_SYSTEM_DIR']), sys.argv[2],
                             os.environ['FLATPAK_CI_REMOTE_URL'], Path(sys.argv[3]))

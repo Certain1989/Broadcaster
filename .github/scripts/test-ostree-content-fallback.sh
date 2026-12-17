@@ -58,10 +58,11 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Local signed conten
   -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/tls-key.pem" -out "$work/tls-cert.pem" 2>/dev/null
 openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Unrelated local fixture' \
   -addext 'subjectAltName=IP:127.0.0.1' -keyout "$work/other-key.pem" -out "$work/other-cert.pem" 2>/dev/null
-python3 - "$work" "$object" <<'PY' > "$work/server-output" 2>&1 &
-import http.server, pathlib, ssl, sys, threading, urllib.parse
+python3 - "$work" "$object" "$other" <<'PY' > "$work/server-output" 2>&1 &
+import http.server, pathlib, ssl, sys, threading, time, urllib.parse
 root = pathlib.Path(sys.argv[1])
 missing_path = "/primary/" + sys.argv[2]
+other_path = "/primary/" + sys.argv[3]
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(root), **kwargs)
@@ -77,6 +78,12 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             return
         if path.startswith('/mirror/') and path.endswith('.commitmeta'):
             self.send_error(403)
+            return
+        # In the two-missing case allow the selected loopback cache request
+        # to start before the other primary 404 terminates the fresh pull.
+        if (root / 'two-missing').exists() and path in (missing_path, other_path):
+            time.sleep(1)
+            self.send_error(404)
             return
         if (root / 'deny-summary').exists() and path.startswith(('/primary/summary', '/primary/summaries/')):
             self.send_error(403)
@@ -149,11 +156,12 @@ check_requests() {
   if grep -E '/deltas/|^/mirror/(summary|summaries/|refs/)|^/mirror/.*\.commitmeta$' "$work/requests"; then exit 1; fi
 }
 check_fallback() {
-  python3 - "$work/requests" "$object" <<'PY'
+  python3 - "$work/requests" "${1:-$object}" <<'PY'
 import sys
 from pathlib import Path
 paths = Path(sys.argv[1]).read_text().splitlines()
 assert paths.index('/primary/' + sys.argv[2]) < paths.index('/mirror/' + sys.argv[2])
+assert {p for p in paths if p.startswith('/mirror/')} == {'/mirror/' + sys.argv[2]}, paths
 PY
 }
 positive() {
@@ -164,10 +172,12 @@ positive() {
   grep -Fx 'CONTENT_AUTHORITY_ORACLE: all requested refs resolved online and match installed commits' "$work/result"
   [[ $(flatpak info --system --show-commit "$ref") == "$expected" ]]
   check_requests
+  grep -E '^CONTENT_PROGRESS: primary runtime/.* elapsed=[0-9]+s bytes=[0-9]+ percent=[0-9]+ estimating=[01]$' "$work/result"
   if [[ $1 == primary ]]; then
     if grep -q '^/mirror/' "$work/requests"; then exit 1; fi
   else
     check_fallback
+    grep -E '^CONTENT_PROGRESS: alternate runtime/.* elapsed=[0-9]+s bytes=[0-9]+ percent=[0-9]+ estimating=[01]$' "$work/result"
     grep -Fx 'CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment' "$work/result"
     grep -Fx 'CONTENT_PLAN_ORACLE: identical signed primary commit plan' "$work/result"
   fi
@@ -258,6 +268,11 @@ rm "$work/deny-summary"
 echo 'CONTENT_ORACLE: unavailable-authority'
 rm "$work/primary/$object"
 positive fallback
+# The positive fixture has other ordinary content and hashed metadata.
+grep -Fx "/primary/$other" "$work/requests"
+grep -E '^/primary/objects/[0-9a-f]{2}/[0-9a-f]{62}\.(commit|dirtree|dirmeta)$' "$work/requests"
+grep -Fx "CONTENT_OBJECT_ROUTE: $object" "$work/result"
+echo 'CONTENT_ORACLE: exact-object'
 rm "$work/mirror/$object"
 negative missing 'HTTP 404'
 # Serve a different, valid small object in place of the requested object.
@@ -265,6 +280,40 @@ cp "$work/mirror/$other" "$work/mirror/$object"
 negative wrong-content 'checksum|corrupt'
 cp "$work/original.filez" "$work/primary/$object"
 cp "$work/original.filez" "$work/mirror/$object"
+# Two missing primary objects: whichever fails first may be routed, but the
+# other must fail on primary and never authorize a second alternate object.
+rm "$work/primary/$object" "$work/primary/$other"
+touch "$work/two-missing"
+select_installation second-missing "$work/public-key.gpg"
+set +e
+flatpak_ci_install fixture "$ref" > "$work/result" 2>&1
+result=$?
+set -e
+cat "$work/result"
+[[ $result == 78 ]]
+selected=$(sed -nE 's/^CONTENT_RETRY_OBJECT: .*While fetching .*\/(objects\/[0-9a-f]{2}\/[0-9a-f]{62}\.filez): Server returned HTTP 404$/\1/p' "$work/result")
+[[ $selected == "$object" || $selected == "$other" ]]
+remaining=$object
+[[ $selected == "$object" ]] && remaining=$other
+check_requests
+check_fallback "$selected"
+grep -F "While fetching $base/primary/$remaining: Server returned HTTP 404" "$work/result" | grep -F 'REMOTE_POLICY_REJECTED:'
+if flatpak info --system --show-commit "$ref"; then exit 1; fi
+cp "$work/mirror/$object" "$work/primary/$object"
+cp "$work/mirror/$other" "$work/primary/$other"
+rm "$work/two-missing"
+echo 'CONTENT_ORACLE: second-missing'
+# No external caller can arm the retry selector.
+select_installation inherited-selector "$work/public-key.gpg"
+set +e
+FLATPAK_CI_RETRY_OBJECT="$object" flatpak_ci_install fixture "$ref" > "$work/result" 2>&1
+result=$?
+set -e
+cat "$work/result"
+[[ $result == 78 && ! -s $work/requests ]]
+grep -F 'Inherited retry object selector' "$work/result"
+if flatpak info --system --show-commit "$ref"; then exit 1; fi
+echo 'CONTENT_ORACLE: inherited-selector'
 # An authentic but changed primary plan must stop before any alternate pull.
 touch "$work/switch-primary"
 select_installation drift "$work/public-key.gpg"

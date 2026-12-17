@@ -21,7 +21,7 @@ printf '%s\n' "source=$GITHUB_SHA" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATT
   'patch=b719b0673858be8f94e8e34de19f53fc6ef44240905be3c23e87b92333ef8aae' \
   'flatpak_recipe=4a79e57e067e89623bac536aa7e4c4a0e15215e4809aef05b63d3145c8573902' \
   'flatpak_upstream=a822afacfc3a36196dbf7fa567f8d366114779564146903fceef0805b5147a14' \
-  'http_policy=0b367254d3f7fe116beaf0e6a59272988658b024b7bd9db342d937f0d8ccdc64' \
+  'http_policy=160f82f88855876c682d4171556feb6a1e296489edd6b0988de0f6901a277307' \
   'http_transform=cb6f8393f9603ca6c9b3947299ddf08966395fd89d88bfe934279f8c858f31ad' | cmp - PROVENANCE
 # Verify only the exact expected package names; never interpret arbitrary
 # paths or shell syntax from the supplied manifest. C locale fixes ordering.

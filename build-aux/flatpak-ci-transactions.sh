@@ -34,6 +34,7 @@ flatpak_ci_verify_primary() {
 }
 
 flatpak_ci_run() {
+  [[ ! -v FLATPAK_CI_RETRY_OBJECT ]] || { echo 'Inherited retry object selector' >&2; return 78; }
   if [[ -n ${FLATPAK_CI_CONTENT_FALLBACK:-} ]]; then
     # Keep network connectivity but construct a new filesystem and PID view.
     # No bind of /, the checkout, runner home, /run or host device directories.

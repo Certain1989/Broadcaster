@@ -17,7 +17,7 @@ bash build-aux/qualify-flatpak-sandbox.sh
 # using only signed, small local fixtures. Real runtime preparation is a
 # separate caller step after the admission gate.
 timeout --kill-after=10s 240s bash .github/scripts/test-ostree-content-fallback.sh 2>&1 | tee "$GITHUB_WORKSPACE/content-oracle.log"
-for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature tls-primary-downgrade tls-primary-cross tls-content-downgrade tls-content-cross tls-untrusted-cert; do
+for oracle in primary unchanged-update unavailable-authority fallback missing wrong-content drift wrong-signature tls-primary-downgrade tls-primary-cross tls-content-downgrade tls-content-cross tls-untrusted-cert exact-object second-missing inherited-selector; do
   grep -Fx "CONTENT_ORACLE: $oracle" "$GITHUB_WORKSPACE/content-oracle.log"
 done
 df -h .

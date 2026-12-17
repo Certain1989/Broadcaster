@@ -59,12 +59,10 @@ class RemotePolicyTests(unittest.TestCase):
         self.config.write_text(base)
         POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
         alternate = base + 'contenturl=' + fallback + '\n'
-        self.config.write_text(alternate)
-        POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
         for extra in ('tls-permissive=true\n', 'metalink=https://example.invalid/\n', 'gpgkeypath=/tmp/other\n'):
-            self.config.write_text(alternate + extra)
+            self.config.write_text(base + extra)
             with self.assertRaises(POLICY.PolicyError):
-                POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
+                POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
         self.config.write_text(alternate)
         with self.assertRaises(POLICY.PolicyError):
             POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
@@ -72,10 +70,7 @@ class RemotePolicyTests(unittest.TestCase):
             POLICY.check_remote(self.root, 'fixture', primary, self.keyhash)
         self.config.write_text(alternate.replace(fallback, 'https://example.invalid/'))
         with self.assertRaises(POLICY.PolicyError):
-            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
-        self.config.write_text(base)
-        with self.assertRaises(POLICY.PolicyError):
-            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
+            POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback)
 
     def test_production_handoff_requires_restored_primary(self):
         from unittest.mock import patch
@@ -106,12 +101,22 @@ class RemotePolicyTests(unittest.TestCase):
         ref = 'runtime/org.example.Runtime/x86_64/1'
         path = 'objects/ab/' + 'c' * 62 + '.filez'
         message = f'While pulling {ref} from remote flathub: While fetching {url}{path}: Server returned HTTP 404'
-        self.assertTrue(POLICY.primary_missing_object(message, 'flathub', url, ref))
+        self.assertEqual(POLICY.primary_missing_object(message, 'flathub', url, ref), path)
         for changed in (message.replace('404', '403'), message.replace('404', '500'),
                         message.replace('.filez', '.commitmeta'), message.replace('.filez', '.commit'),
                         message.replace(url, POLICY.FALLBACK_URL), message.replace(ref, ref + '0'),
-                        message.replace(path, 'summary.idx'), message + ' checksum mismatch'):
+                        message.replace(path, 'summary.idx'), message.replace(path, path.upper()),
+                        message.replace(path, path + '?query=1'), message + ' checksum mismatch'):
             self.assertFalse(POLICY.primary_missing_object(changed, 'flathub', url, ref))
+
+    def test_inherited_retry_selector_rejected(self):
+        from unittest.mock import patch
+        with patch.dict(POLICY.os.environ, {}, clear=True):
+            POLICY.reject_inherited_selector()
+            for value in ('', 'objects/ab/' + 'c' * 62 + '.filez'):
+                POLICY.os.environ[POLICY.RETRY_SELECTOR] = value
+                with self.assertRaisesRegex(POLICY.PolicyError, 'inherited retry object selector'):
+                    POLICY.run('install', 'flathub', [])
 
     def test_ref_restriction(self):
         self.assertTrue(POLICY.valid_ref('runtime/org.example.Runtime/x86_64/1', 'x86_64'))
