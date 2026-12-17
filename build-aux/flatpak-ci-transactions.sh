@@ -28,6 +28,11 @@ flatpak_ci_configure_content() {
   export FLATPAK_CI_CONTENT_FALLBACK="$2"
 }
 
+flatpak_ci_verify_primary() {
+  [[ $# == 1 ]] || return 2
+  timeout --kill-after=5s 45s python3 "$flatpak_ci_helper" verify-primary "$1"
+}
+
 flatpak_ci_run() {
   if [[ -n ${FLATPAK_CI_CONTENT_FALLBACK:-} ]]; then
     # Keep network connectivity but construct a new filesystem and PID view.

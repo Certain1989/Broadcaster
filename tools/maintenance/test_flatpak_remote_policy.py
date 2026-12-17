@@ -77,6 +77,24 @@ class RemotePolicyTests(unittest.TestCase):
         with self.assertRaises(POLICY.PolicyError):
             POLICY.check_remote(self.root, 'fixture', primary, self.keyhash, fallback, True)
 
+    def test_production_handoff_requires_restored_primary(self):
+        from unittest.mock import patch
+        primary, alternate = POLICY.PRIMARY_URL, POLICY.FALLBACK_URL
+        base = self.base.replace('http://127.0.0.1:1234', primary).replace('"fixture"', '"flathub"').replace('mode=bare-user-only', 'mode=bare-user-only\nmin-free-space-size=10GB')
+        self.keyring.rename(self.root / 'repo/flathub.trustedkeys.gpg')
+        self.config.write_text(base)
+        with patch.object(POLICY.os, 'geteuid', return_value=0), patch.dict(POLICY.os.environ, {}, clear=True):
+            POLICY.verify_primary(self.root, 'flathub', primary, self.keyhash, alternate)
+            for invalid in (base + 'contenturl=' + alternate + '\n',
+                            base.replace('gpg-verify-summary=true', 'gpg-verify-summary=false')):
+                self.config.write_text(invalid)
+                with self.assertRaises(POLICY.PolicyError):
+                    POLICY.verify_primary(self.root, 'flathub', primary, self.keyhash, alternate)
+            self.config.write_text(base)
+            POLICY.os.environ['FLATPAK_CI_FIXTURE_CA'] = '/fixture.pem'
+            with self.assertRaises(POLICY.PolicyError):
+                POLICY.verify_primary(self.root, 'flathub', primary, self.keyhash, alternate)
+
     def test_only_named_content_transport(self):
         POLICY.validate_content_fallback('flathub', POLICY.PRIMARY_URL, POLICY.FALLBACK_URL)
         for url in ('http://mirrors.ustc.edu.cn/flathub/', 'https://example.invalid/', POLICY.FALLBACK_URL + 'other'):

@@ -300,6 +300,7 @@ def run(action, remote, refs):
             # atomic. Never retry a partially deployed plan.
             require(installed_commits(new_installation()) == before, 'primary failure partially deployed runtime refs')
             print('CONTENT_RETRY_ORACLE: typed primary ordinary-object HTTP 404; no deployment', flush=True)
+            print(f'CONTENT_RETRY_OBJECT: {missing}', flush=True)
             return plan, authority
         check_remote(root, remote, url, keyhash, fallback, alternate)
         after = installed_commits(new_installation())
@@ -330,6 +331,26 @@ def run(action, remote, refs):
             set_config(root, key)
             check_remote(root, remote, url, keyhash, fallback)
 
+    if fallback:
+        # Only report success after deployment, authority comparison and
+        # restoration of the primary-only configuration have all succeeded.
+        check_remote(root, remote, url, keyhash, fallback)
+        route = 'alternate' if plan is not None else 'primary'
+        for ref, (origin, commit) in sorted(installed_commits(new_installation()).items()):
+            print(f'CONTENT_COMMIT: {action} {origin} {ref} {commit}', flush=True)
+        print(f'CONTENT_ROUTE_ORACLE: {action} {route}; primary-only configuration restored', flush=True)
+
+
+def verify_primary(root, remote, url, keyhash, fallback):
+    # Offline final handoff check. No transaction or remote metadata access.
+    require(os.geteuid() == 0 and root.is_absolute() and root.is_dir()
+            and not root.is_symlink(), 'invalid isolated installation')
+    require(remote == 'flathub' and fallback == FALLBACK_URL
+            and re.fullmatch(r'[0-9a-f]{64}', keyhash)
+            and 'FLATPAK_CI_FIXTURE_CA' not in os.environ, 'invalid production content transport')
+    check_remote(root, remote, url, keyhash, fallback)
+    print('CONTENT_PRIMARY_ORACLE: verified official primary-only configuration before build', flush=True)
+
 
 if __name__ == '__main__':
     try:
@@ -340,6 +361,10 @@ if __name__ == '__main__':
             require(os.geteuid() == 0, 'wrong CI installation scope')
             configure_content(Path(os.environ['FLATPAK_SYSTEM_DIR']), sys.argv[2],
                               os.environ['FLATPAK_CI_REMOTE_URL'], os.environ['FLATPAK_CI_KEYRING_SHA256'], sys.argv[3])
+        elif sys.argv[1] == 'verify-primary' and len(sys.argv) == 3:
+            verify_primary(Path(os.environ['FLATPAK_SYSTEM_DIR']), sys.argv[2],
+                           os.environ['FLATPAK_CI_REMOTE_URL'], os.environ['FLATPAK_CI_KEYRING_SHA256'],
+                           os.environ['FLATPAK_CI_CONTENT_FALLBACK'])
         else:
             run(sys.argv[1], sys.argv[2], sys.argv[3:])
     except Exception as exc:

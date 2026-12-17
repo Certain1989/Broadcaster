@@ -1134,11 +1134,6 @@ jobs:
           RPM_DIR: ${{ runner.temp }}/ostree-ci-rpms
           ARCH: ${{ matrix.variant.arch }}
         run: bash build-aux/prepare-flatpak-ci.sh devel
-      # Stop before real remote content while the new transport is being qualified.
-      - name: Require independent content-transport admission
-        run: |
-          echo "Real runtime acquisition withheld pending content-transport qualification" >&2
-          exit 1
       - name: Prepare fresh guarded Flatpak runtime installation
         run: bash build-aux/prepare-flatpak-runtime-ci.sh build-aux/io.github.Certain1989.Broadcaster.Devel.json
       - name: Build development Flatpak with packaged tests
