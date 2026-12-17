@@ -1,93 +1,147 @@
 # SPDX-FileCopyrightText: 2026 Broadcaster contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read-only availability and drift check for the shared Flatpak builder."""
+"""Read-only availability, drift and lifecycle check for CI builders."""
+import datetime as dt
 import json
 import re
 import subprocess
 from pathlib import Path
 
-IMAGE = "registry.opensuse.org/opensuse/tumbleweed"
-WORKFLOWS = (".github/workflows/ci.yaml", ".github/workflows/release.yaml")
+FEDORA = "quay.io/fedora/fedora:45"
+# Fedora release-common 45-14, 2026-10-23: date matches official schedule.
+FEDORA_EOL = dt.date(2027, 12, 8)
+NATIVE = {"ci-fast.yaml": ("fast",),
+          "ci.yaml": ("rust", "native-guide_mapping", "native-integrated"),
+          "release.yaml": ("source-check",),
+          "epg-capacity.yaml": ("importer-capacity",),
+          "rustsec-weekly.yml": ("rustsec",)}
+PACKAGING = ("ci.yaml", "release.yaml")
+OSTREE = {"ostree-ci.yml": ("fedora", "abi"), "container-pins.yml": ("ostree",)}
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 REQUIRED = {"amd64", "arm64"}
+INDEX_TYPES = {"application/vnd.oci.image.index.v1+json",
+               "application/vnd.docker.distribution.manifest.list.v2+json"}
+MANIFEST_TYPES = {"application/vnd.oci.image.manifest.v1+json",
+                  "application/vnd.docker.distribution.manifest.v2+json"}
 
 
-def shared_pin(root):
-    pins = []
-    for path in WORKFLOWS:
-        lines = (root / path).read_text(encoding="utf-8").splitlines()
-        refs = [line.strip().split(": ", 1)[1] for line in lines
-                if line.strip().startswith("image: " + IMAGE + ":")]
-        if len(refs) != 1 or not re.fullmatch(
-                re.escape(IMAGE) + r":[a-zA-Z0-9_.-]+@sha256:[0-9a-f]{64}", refs[0]):
-            raise ValueError("Missing or invalid Tumbleweed pin in " + path)
-        pins.append(refs[0])
-    if pins[0] != pins[1]:
-        raise ValueError("CI and release Tumbleweed pins differ")
-    return pins[0]
+def job_pin(root, path, job, allowed):
+    source = (root / ".github/workflows" / path).read_text(encoding="utf-8")
+    # The repository uses literal job/container keys. Reject unsupported
+    # formatting rather than silently accepting an unverified reference.
+    sections = re.findall(r"^  " + re.escape(job) + r":\s*\n(.*?)(?=^  \S|\Z)",
+                          source, re.MULTILINE | re.DOTALL)
+    if len(sections) != 1:
+        raise ValueError(f"Missing or duplicate job: {path}/{job}")
+    section = sections[0]
+    containers = re.findall(r"^    container:[ \t]*\n(.*?)(?=^    \S|\Z)",
+                            section, re.MULTILINE | re.DOTALL)
+    if len(containers) != 1 or len(re.findall(r"^    container:", section, re.MULTILINE)) != 1:
+        raise ValueError(f"Missing, duplicate or nonliteral container: {path}/{job}")
+    refs = re.findall(r"^      image: (\S+)$", containers[0], re.MULTILINE)
+    if len(refs) != 1 or not any(re.fullmatch(re.escape(image) + "@" + DIGEST.pattern,
+                                               refs[0]) for image in allowed):
+        raise ValueError(f"Missing or invalid image pin: {path}/{job}")
+    return refs[0]
+
+
+def shared_pins(root):
+    native = {job_pin(root, path, job, (FEDORA,))
+              for path, jobs in NATIVE.items() for job in jobs}
+    packaging = {job_pin(root, path, "flatpak", (FEDORA,)) for path in PACKAGING}
+    construction = {job_pin(root, path, job, (FEDORA,))
+                    for path, jobs in OSTREE.items() for job in jobs}
+    if len(native | packaging | construction) != 1:
+        raise ValueError("Native, packaging and OSTree construction/monitor pins differ")
+    return sorted(native | packaging | construction)
 
 
 def inspect(ref):
     result = subprocess.run(
         ["docker", "buildx", "imagetools", "inspect", ref,
          "--format", "{{json .Manifest}}"],
-        check=True, capture_output=True, text=True, timeout=30,
+        check=True, capture_output=True, text=True, timeout=15,
     )
     return json.loads(result.stdout)
 
 
-def index_digest(index, expected=None):
-    if not isinstance(index, dict):
-        raise ValueError("Expected image index")
-    digest = index.get("digest")
-    if not isinstance(digest, str) or not DIGEST.fullmatch(digest):
-        raise ValueError("Missing valid index digest")
-    if expected is not None and digest != expected:
-        raise ValueError("Unexpected index digest")
-    if index.get("mediaType") not in (
-            "application/vnd.oci.image.index.v1+json",
-            "application/vnd.docker.distribution.manifest.list.v2+json"):
+def valid_digest(digest):
+    return isinstance(digest, str) and DIGEST.fullmatch(digest) is not None
+
+
+def index_details(index, expected=None):
+    if not isinstance(index, dict) or index.get("mediaType") not in INDEX_TYPES:
         raise ValueError("Expected multi-architecture image index")
+    digest = index.get("digest")
+    if not valid_digest(digest) or (expected is not None and digest != expected):
+        raise ValueError("Missing or unexpected index digest")
     manifests = index.get("manifests")
     if not isinstance(manifests, list):
         raise ValueError("Missing image descriptors")
-    platforms = set()
+    platforms = {}
+    seen = set()
     for entry in manifests:
-        if not isinstance(entry, dict):
+        if not isinstance(entry, dict) or not valid_digest(entry.get("digest")):
             raise ValueError("Invalid image descriptor")
-        platform = entry.get("platform") or {}
-        if platform.get("os") == "linux" and platform.get("architecture") in REQUIRED:
-            child = entry.get("digest")
-            if not isinstance(child, str) or not DIGEST.fullmatch(child):
-                raise ValueError("Invalid platform digest")
-            platforms.add(platform["architecture"])
-    if platforms != REQUIRED:
+        if entry["digest"] in seen:
+            raise ValueError("Duplicate image descriptor digest")
+        seen.add(entry["digest"])
+        platform = entry.get("platform")
+        if not isinstance(platform, dict) or not all(isinstance(platform.get(k), str)
+                                                    and platform[k] for k in ("os", "architecture")):
+            raise ValueError("Invalid image platform")
+        arch = platform["architecture"]
+        if platform["os"] == "linux" and arch in REQUIRED:
+            if arch in platforms:
+                raise ValueError("Duplicate required platform or child digest")
+            platforms[arch] = entry["digest"]
+    if set(platforms) != REQUIRED:
         raise ValueError("Image index lacks linux/amd64 or linux/arm64")
-    return digest
+    return digest, platforms
+
+
+def verify_children(repository, platforms, lookup):
+    for arch, digest in sorted(platforms.items()):
+        child = lookup(repository + "@" + digest)
+        if (not isinstance(child, dict) or child.get("digest") != digest
+                or child.get("mediaType") not in MANIFEST_TYPES):
+            raise ValueError("Invalid or unavailable child manifest: " + arch)
+
+
+def lifecycle(today=None):
+    remaining = (FEDORA_EOL - (today or dt.datetime.now(dt.timezone.utc).date())).days
+    print(f"Fedora 45 scheduled EOL: {FEDORA_EOL}; {remaining} days remaining")
+    if remaining <= 90:
+        print("Qualify a supported successor before EOL; no automatic migration.")
+        return 1
+    return 0
 
 
 def check(root, lookup=inspect):
-    pin = shared_pin(root)
-    expected = pin.rsplit("@", 1)[1]
-    latest = None
-    try:
-        latest = index_digest(lookup(IMAGE + ":latest"))
-        # Resolve the candidate by immutable digest, not a second mutable tag.
-        index_digest(lookup(IMAGE + "@" + latest), latest)
-        print("Current dual-architecture candidate:", IMAGE + "@" + latest)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print("Latest image inspection failed:", type(exc).__name__)
+    failed = lifecycle()
+    for pin in shared_pins(root):
+        tag, expected = pin.rsplit("@", 1)
+        repository = tag.rsplit(":", 1)[0]
         latest = None
-    try:
-        index_digest(lookup(pin), expected)
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
-        print("Pinned image inspection failed:", type(exc).__name__)
-        return 1
-    print("Pinned dual-architecture manifest available:", pin)
-    if latest is None:
-        return 1
-    print("Digest drift:", "yes" if latest != expected else "no")
-    return 0
+        try:
+            candidate, _ = index_details(lookup(tag))
+            _, platforms = index_details(lookup(repository + "@" + candidate), candidate)
+            verify_children(repository, platforms, lookup)
+            latest = candidate
+            print("Current dual-architecture candidate:", repository + "@" + latest)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print("Latest image inspection failed:", tag, type(exc).__name__)
+            failed = 1
+        try:
+            _, platforms = index_details(lookup(pin), expected)
+            verify_children(repository, platforms, lookup)
+            print("Pinned dual-architecture manifests available:", pin)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            print("Pinned image inspection failed:", tag, type(exc).__name__)
+            failed = 1
+        if latest is not None:
+            print("Digest drift:", "yes" if latest != expected else "no")
+    return failed
 
 
 if __name__ == "__main__":

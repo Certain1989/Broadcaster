@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Broadcaster contributors
 # SPDX-License-Identifier: CC0-1.0
-name: Flatpak builder image maintenance
+name: CI builder image maintenance
 
 on:
   schedule:
@@ -9,10 +9,27 @@ on:
   pull_request:
     paths:
       - '.github/workflows/ci.yaml'
+      - '.github/workflows/ci-fast.yaml'
+      - '.github/workflows/epg-capacity.yaml'
+      - '.github/workflows/rustsec-weekly.yml'
+      - 'build-aux/prepare-fedora-ci.sh'
       - '.github/workflows/release.yaml'
       - '.github/workflows/container-pins.yml'
       - 'tools/maintenance/container_pins.py'
       - 'tools/maintenance/test_container_pins.py'
+      - 'tools/maintenance/ostree_ci.py'
+      - 'tools/maintenance/test_ostree_ci.py'
+      - '.github/workflows/ostree-ci.yml'
+      - 'build-aux/prepare-flatpak-ci.sh'
+      - 'build-aux/prepare-flatpak-runtime-ci.sh'
+      - 'build-aux/flatpak-ci-*.py'
+      - 'build-aux/flatpak-ci-transactions.sh'
+      - 'build-aux/qualify-flatpak-sandbox.sh'
+      - 'build-aux/build-flatpak-ci.sh'
+      - 'build-aux/test-flatpak-package.sh'
+      - '.github/scripts/test-ostree-remote-deltas.sh'
+      - 'build-aux/install-ostree-ci-rpms.sh'
+      - 'build-aux/prepare-fedora-flatpak-host.sh'
 
 permissions:
   contents: read
@@ -35,8 +52,67 @@ jobs:
       - name: Inspect official registry manifests without pulling or executing images
         run: python3 tools/maintenance/container_pins.py
 
+  ostree:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 8
+    container:
+      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+    steps:
+      - name: Observe signed Fedora stable executable versions
+        id: versions
+        env:
+          ARCH: ${{ matrix.arch }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          source /etc/os-release
+          [[ $ID == fedora && $VERSION_ID == 45 && $(uname -m) == "$ARCH" ]]
+          args=(--no-plugins --releasever=45 --repo=fedora,updates --best)
+          for repo in fedora updates; do
+            args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1"
+              "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
+          done
+          timeout --kill-after=10s 240s dnf5 "${args[@]}" -y --refresh install git ca-certificates tar gzip python3 gh flatpak flatpak-builder ostree ostree-libs
+          rpm -q flatpak flatpak-builder ostree ostree-libs
+          printf 'ostree=%s\n' "$(ostree --version | awk '/Version:/ {gsub(/[^0-9.]/,"",$2); print $2; exit}')" >> "$GITHUB_OUTPUT"
+          printf 'flatpak=%s\n' "$(flatpak --version | awk '{print $NF}')" >> "$GITHUB_OUTPUT"
+          printf 'builder=%s\n' "$(flatpak-builder --version | sed 's/^flatpak-builder[- ]//')" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Observe upstream source, advisory and stable package drift
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OSTREE_VERSION: ${{ steps.versions.outputs.ostree }}
+          FLATPAK_VERSION: ${{ steps.versions.outputs.flatpak }}
+          BUILDER_VERSION: ${{ steps.versions.outputs.builder }}
+        run: |
+          set -euo pipefail
+          result=0
+          python3 tools/maintenance/ostree_ci.py --ostree "$OSTREE_VERSION" --flatpak "$FLATPAK_VERSION" \
+            --builder "$BUILDER_VERSION" --output ostree-ci-observations.json || result=$?
+          python3 -c 'import json; from pathlib import Path; p=Path("ostree-ci-observations.json"); d=json.loads(p.read_text()); [x.update(key=x["key"] + "-${{ matrix.arch }}".replace("_","-"), title=x["title"] + " (${{ matrix.arch }})") for x in d]; p.write_text(json.dumps(d)+"\n")'
+          exit "$result"
+      - name: Retain bounded maintenance results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ostree-ci-observations-${{ matrix.arch }}
+          path: ostree-ci-observations.json
+          if-no-files-found: warn
+          retention-days: 7
+
   report:
-    needs: check
+    needs: [check, ostree]
     if: always() && github.repository == 'Certain1989/Broadcaster' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -54,5 +130,34 @@ jobs:
         run: |
           if [[ "$CHECK_RESULT" == success ]]; then status=pass; else status=fail; fi
           python3 tools/maintenance/issue_sync.py --key flatpak-builder-image \
-            --title 'Flatpak builder image check failed' --status "$status" \
-            --detail 'Inspect CI and release builder pins, registry availability and both required platform descriptors in the linked run. No automatic pin change.'
+            --title 'CI builder image or lifecycle check failed' --status "$status" \
+            --detail 'Inspect native and packaging pins, registry/child manifest availability, architecture descriptors and Fedora lifecycle in the linked run. No automatic pin change.'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: always()
+        id: ostree-results
+        continue-on-error: true
+        with:
+          pattern: ostree-ci-observations-*
+          digest-mismatch: error
+          path: ostree-ci-observations
+      - name: Report upstream OSTree/Flatpak observations or missing evidence
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DOWNLOAD_OUTCOME: ${{ steps.ostree-results.outcome }}
+          OSTREE_RESULT: ${{ needs.ostree.result }}
+        run: |
+          set -euo pipefail
+          status=pass
+          for arch in x86_64 aarch64; do
+            result="ostree-ci-observations/ostree-ci-observations-$arch/ostree-ci-observations.json"
+            if [[ "$DOWNLOAD_OUTCOME" == success && -s "$result" ]]; then
+              python3 tools/maintenance/issue_sync.py --results "$result"
+            else
+              status=fail
+            fi
+          done
+          python3 tools/maintenance/issue_sync.py --key ostree-ci-observations \
+            --title 'OSTree CI maintenance observation unavailable' --status "$status" \
+            --detail "Observation result $OSTREE_RESULT; inspect linked run. No automatic admission."
+          [[ "$status" == pass ]]

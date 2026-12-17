@@ -20,18 +20,29 @@ permissions:
 jobs:
   fast:
     name: "Fast / Rust + GTK + SQLite"
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     container:
-      image: archlinux:latest
+      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
     steps:
-      - name: Install dependencies
-        run: pacman -Syu --noconfirm --needed base-devel git rust dbus gtk4 libadwaita blueprint-compiler meson gettext appstream lua xorg-server-xvfb xorg-xauth python libxtst
+      - name: Install signed checkout prerequisites
+        run: >-
+          timeout --kill-after=10s 600s dnf5 --no-plugins --releasever=45 --repo=fedora,updates --best
+          --setopt=fedora.skip_if_unavailable=0 --setopt=updates.skip_if_unavailable=0
+          --setopt=fedora.pkg_gpgcheck=1 --setopt=updates.pkg_gpgcheck=1
+          --setopt=fedora.sslverify=1 --setopt=updates.sslverify=1
+          --setopt=fedora.timeout=30 --setopt=updates.timeout=30
+          -y --refresh install git ca-certificates tar gzip
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Prepare signed Fedora build environment
+        id: native_environment
+        run: bash build-aux/prepare-fedora-ci.sh native
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           cache-targets: true
           cache-all-crates: false
-          key: archlinux-container
+          key: fedora-45-${{ steps.native_environment.outputs.abi }}
       - name: Configure
         run: meson setup _build -Dprofile=development
       - name: Check formatting
