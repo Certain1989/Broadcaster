@@ -75,12 +75,12 @@ fn seed_real_v1_with_sql(path: &PathBuf, migration: &str) {
 // Version canary: validates which SQLite patch level is running, not how it
 // was linked. The ELF symbol-owner test below independently guards bundling.
 #[test]
-fn bundled_sqlite_runtime_is_3_54_1() {
+fn bundled_sqlite_runtime_is_3_55_0() {
     let db = Connection::open_in_memory().unwrap();
     let version: String = db
         .query_row("SELECT sqlite_version()", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(version, "3.54.1");
+    assert_eq!(version, "3.55.0");
 }
 
 #[cfg(target_os = "linux")]
@@ -106,7 +106,7 @@ fn sqlite_symbol_owner(symbol: *const ()) -> PathBuf {
 fn bundled_sqlite_symbol_is_owned_by_test_executable_not_system_library() {
     let executable = std::env::current_exe().unwrap().canonicalize().unwrap();
     // A dynamic libsqlite3.so would own this symbol even when the installed
-    // system version equals our bundled SQLite 3.54.1. Static bundling places
+    // system version equals our bundled SQLite 3.55.0. Static bundling places
     // sqlite3_libversion in the executable's ELF image instead.
     assert_eq!(
         sqlite_symbol_owner(rusqlite::ffi::sqlite3_libversion as *const ()),

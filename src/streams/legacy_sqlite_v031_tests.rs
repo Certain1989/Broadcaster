@@ -149,10 +149,10 @@
 
     #[cfg(unix)]
     #[test]
-    fn released_v031_sqlite_3532_live_and_backup_export_restore_with_3541() {
+    fn released_v031_sqlite_3532_live_and_backup_export_restore_with_3550() {
         use std::os::unix::fs::MetadataExt;
 
-        assert_eq!(rusqlite::version(), "3.54.1");
+        assert_eq!(rusqlite::version(), "3.55.0");
         let sandbox = Sandbox::new();
         let storage = sandbox.storage();
         write_released_sqlite_fixture(storage.database_path(), RELEASED_V031_LIVE);
