@@ -1,0 +1,21 @@
+{
+  "index": "sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+  "origin": "quay.io/fedora/fedora@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+  "acquisition": "quay.io/fedora/fedora@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+  "execution": "ghcr.io/certain1989/broadcaster-ci-fedora@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+  "verified_at": "2026-12-19T23:54:19Z",
+  "copy_tool": "skopeo version 1.18.0",
+  "provenance": "Byte-identical official indexes from Quay and the Fedora registry, verified OCI index and all 12 referenced objects, and image release metadata from all four architectures matched the signed Fedora 45 release RPM. No verified index-level publisher signature was available. Anonymous GHCR readback verified all 13 objects. Publication run https://github.com/Certain1989/Broadcaster/actions/runs/50555789795.",
+  "redistribution": "Unmodified Fedora image with notices intact. Corresponding sources and license notices uploaded before the image into ghcr.io/certain1989/broadcaster-ci-fedora@sha256:eb2a0598934416223d4c91eb644e1348ce854f7469d93080bfb52e777216992f. Anonymous readback verified exact archive digest sha256:01f3609afc7b7bee980ce64cadf35bf9df4626b1e68e4bd9817d12c06b9ffa68; source inventory records the signed Fedora source RPMs and digest for each package.",
+  "sources": "sha256:8bdb00bd33ae102d884a7e32d9d8277d7edddd70c4916b56a5866caa2f42b2a7",
+  "cold_pulls": {
+    "amd64": {
+      "child": "sha256:f60cfc1035b15bbe547d131d45dd54c18cf8c885f8dcfc1c5bfaa651d3535e75",
+      "run": "https://github.com/Certain1989/Broadcaster/actions/runs/50556237382/job/155996163212"
+    },
+    "arm64": {
+      "child": "sha256:0496023097b9b9ea2a8e627d3b4d08efd1c53e6783628e714edcd5159c4026b5",
+      "run": "https://github.com/Certain1989/Broadcaster/actions/runs/50556237382/job/155996163041"
+    }
+  }
+}

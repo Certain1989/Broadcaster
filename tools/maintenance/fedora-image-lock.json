@@ -63,7 +63,11 @@
         "size": 572
       }
     },
-    "publication": null
+    "publication": {
+      "verified_at": "2026-12-19T23:54:19Z",
+      "receipt": "sha256:a2ff74f540c29e9b550f3ef5d0a3ae8f017a9d1440b22a935d50c77c308b1628",
+      "sources": "sha256:8bdb00bd33ae102d884a7e32d9d8277d7edddd70c4916b56a5866caa2f42b2a7"
+    }
   },
   "release": 45,
   "rollback": null,

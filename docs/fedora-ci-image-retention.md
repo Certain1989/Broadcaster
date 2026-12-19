@@ -125,6 +125,27 @@ digests and CI job URLs. The lock binds both files by SHA-256. See
 Receipt structure and matching hashes do not replace independent examination
 of actual evidence.
 
+## Download corresponding sources
+
+The immutable source artifact for the initial Fedora 45 image is available
+anonymously in the same GHCR package. Docker can extract the archive without
+starting a container.
+
+```bash
+ref=ghcr.io/certain1989/broadcaster-ci-fedora@sha256:eb2a0598934416223d4c91eb644e1348ce854f7469d93080bfb52e777216992f
+archive=fedora-45-sources-16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3.tar
+docker pull --platform linux/amd64 "$ref"
+container=$(docker create --platform linux/amd64 "$ref" /bin/false)
+docker cp "$container:/$archive" "$archive"
+docker rm "$container"
+printf '%s  %s\n' 01f3609afc7b7bee980ce64cadf35bf9df4626b1e68e4bd9817d12c06b9ffa68 "$archive" | sha256sum --check
+```
+
+The archive contains the exact signed source RPMs, the license notices
+preserved from the image, and a per-package SHA-256 manifest. The source
+distribution follows the retained image. Keep the matching source artifact
+available for as long as the image is distributed.
+
 ## Promotion, refresh and bounded storage
 
 Review upstream drift and signed package/security monitoring periodically
