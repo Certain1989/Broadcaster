@@ -29,9 +29,13 @@ rather than assuming the system SQLite version applies.
 
 ## Native CI build environment
 
-The Fedora 45 native CI environment uses a common digest-pinned official Quay
-image and signed Fedora release/stable updates, with no Rawhide or testing
-repositories. The shared preparation script logs the installed RPM closure
+The Fedora 45 native CI environment uses one immutable official Fedora image
+retained byte-for-byte in the project GHCR package. The version-controlled
+[image lock](../tools/maintenance/fedora-image-lock.json) is shared by all
+native, packaging and maintenance container jobs. Ordinary CI does not need
+Quay to retain the selected index. See [retention and refresh](fedora-ci-image-retention.md).
+Signed Fedora release/stable updates remain mandatory; no Rawhide or testing
+repositories are used. The shared preparation script logs the installed RPM closure
 and toolchain; native compiler caches include the closure hash, compiler
 version and Cargo.lock. The RustSec scanner uses a reviewed, exact upstream
 cargo-audit version with its published lockfile. Review that pin during

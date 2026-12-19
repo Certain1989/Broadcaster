@@ -1,0 +1,71 @@
+{
+  "candidate": null,
+  "current": {
+    "acquisition": "quay.io/fedora/fedora@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+    "execution": "ghcr.io/certain1989/broadcaster-ci-fedora@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+    "index": "sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+    "origin": "quay.io/fedora/fedora@sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+    "platforms": {
+      "amd64": {
+        "config": {
+          "digest": "sha256:e2534584b951c62a863a5ae189fda51f981010d2e37f2a70a5a3bcda895b64a2",
+          "size": 820
+        },
+        "layers": [
+          {
+            "digest": "sha256:594432e9065fabb41c6b2711ab850bebaaca70bcc8d6e020f71c42e54bb02f2e",
+            "size": 74725174
+          }
+        ],
+        "manifest": "sha256:f60cfc1035b15bbe547d131d45dd54c18cf8c885f8dcfc1c5bfaa651d3535e75",
+        "size": 572
+      },
+      "arm64": {
+        "config": {
+          "digest": "sha256:8cba7a0b431c22fc18ff0ccc64d6273ebe0f748b6bc377b3a5af6f66b38cba2d",
+          "size": 834
+        },
+        "layers": [
+          {
+            "digest": "sha256:670dcfa262569250b9284edb5741867d859dab2d1b1389fd122f6a2bf059055f",
+            "size": 70521031
+          }
+        ],
+        "manifest": "sha256:0496023097b9b9ea2a8e627d3b4d08efd1c53e6783628e714edcd5159c4026b5",
+        "size": 571
+      },
+      "ppc64le": {
+        "config": {
+          "digest": "sha256:b959436dbca19ac7d70503317de868e2145268be5b44aa0f0cfd43caf0d00d80",
+          "size": 822
+        },
+        "layers": [
+          {
+            "digest": "sha256:a4bb2035330137cdeba5fa8cff6cdfeb99610649ba8a3a8e40f32d313b5f1aad",
+            "size": 80830131
+          }
+        ],
+        "manifest": "sha256:95ad3d7d7b8241a23559512c792583908346aadb1969071013737802fa2a8b6c",
+        "size": 572
+      },
+      "s390x": {
+        "config": {
+          "digest": "sha256:7df3a5a5d27501aa4ca74e7d7458b595fd52361cdfbbce7f414b6cd1387e3dbd",
+          "size": 820
+        },
+        "layers": [
+          {
+            "digest": "sha256:f0242c472879be92192fd8e4e5d62c67cb53a6b72311f683b3d95828b2599f3f",
+            "size": 73974791
+          }
+        ],
+        "manifest": "sha256:4c56229a1b0d9303bd27da7f43fa3e5c371dcc850d3c6f4bdfec1203e804f0cc",
+        "size": 572
+      }
+    },
+    "publication": null
+  },
+  "release": 45,
+  "rollback": null,
+  "schema_version": 1
+}

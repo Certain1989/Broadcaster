@@ -17,6 +17,11 @@ on:
       - '.github/workflows/container-pins.yml'
       - 'tools/maintenance/container_pins.py'
       - 'tools/maintenance/test_container_pins.py'
+      - 'tools/maintenance/fedora_image_retention.py'
+      - 'tools/maintenance/test_fedora_image_retention.py'
+      - 'tools/maintenance/fedora-image-lock.json'
+      - 'docs/ci-image-receipts/**'
+      - '.github/workflows/fedora-image.yml'
       - 'tools/maintenance/ostree_ci.py'
       - 'tools/maintenance/test_ostree_ci.py'
       - '.github/workflows/ostree-ci.yml'
@@ -39,6 +44,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  fedora-image:
+    uses: ./.github/workflows/fedora-image.yml
+    permissions:
+      contents: read
+    with:
+      checkout-pr-head: true
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -48,11 +59,22 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Offline container pin regression tests
-        run: python3 -m unittest discover -s tools/maintenance -p test_container_pins.py -v
-      - name: Inspect official registry manifests without pulling or executing images
-        run: python3 tools/maintenance/container_pins.py
+        run: |
+          python3 -m unittest discover -s tools/maintenance -p test_container_pins.py -v
+          python3 -m unittest discover -s tools/maintenance -p test_fedora_image_retention.py -v
+      - name: Observe retained and upstream registry manifests independently
+        run: python3 tools/maintenance/container_pins.py observe --output builder-image-observations.json
+      - name: Retain bounded registry observations
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: builder-image-observations
+          path: builder-image-observations.json
+          if-no-files-found: error
+          retention-days: 7
 
   ostree:
+    needs: fedora-image
     strategy:
       fail-fast: false
       matrix:
@@ -64,7 +86,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 8
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Observe signed Fedora stable executable versions
         id: versions
@@ -123,15 +145,31 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Report manifest check failure or recovery
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: always()
+        id: image-results
+        continue-on-error: true
+        with:
+          name: builder-image-observations
+          digest-mismatch: error
+          path: builder-image-observations
+      - name: Report retained and upstream observations independently
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
           CHECK_RESULT: ${{ needs.check.result }}
+          DOWNLOAD_OUTCOME: ${{ steps.image-results.outcome }}
         run: |
-          if [[ "$CHECK_RESULT" == success ]]; then status=pass; else status=fail; fi
-          python3 tools/maintenance/issue_sync.py --key flatpak-builder-image \
-            --title 'CI builder image or lifecycle check failed' --status "$status" \
-            --detail 'Inspect native and packaging pins, registry/child manifest availability, architecture descriptors and Fedora lifecycle in the linked run. No automatic pin change.'
+          set -euo pipefail
+          result=builder-image-observations/builder-image-observations.json
+          if [[ "$DOWNLOAD_OUTCOME" == success && -s "$result" ]]; then
+            python3 tools/maintenance/issue_sync.py --results "$result"
+          else
+            python3 tools/maintenance/issue_sync.py --key flatpak-builder-image \
+              --title 'CI builder image or lifecycle check failed' --status fail \
+              --detail "Registry observation unavailable ($CHECK_RESULT); inspect linked run."
+            exit 1
+          fi
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: always()
         id: ostree-results
