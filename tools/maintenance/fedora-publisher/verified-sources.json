@@ -1,0 +1,661 @@
+{
+  "image_index": "sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3",
+  "fedora_rpm_key_fingerprint": "4F50A6114CD5C6976A7F1179655A4B02F577861E",
+  "signed_fedora_release_os_release_sha256": "001ecbaf59d613706b9f748b3d70eb1bd7f8923fa5a223172e99d41038b4e49e",
+  "source_rpms": [
+    {
+      "filename": "acl-2.4.0-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/acl/2.4.0/2.fc45/data/signed/f577861e/src/acl-2.4.0-2.fc45.src.rpm",
+      "sha256": "df20c99dc2e18eb1f1e402731027cc935cc570d8e0ba6e233df5ce637294fe25",
+      "bytes": 615156
+    },
+    {
+      "filename": "attr-2.6.0-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/attr/2.6.0/2.fc45/data/signed/f577861e/src/attr-2.6.0-2.fc45.src.rpm",
+      "sha256": "e22953bc78f132a026b8756cf2bcbc313e304bda9cc583fe031fbfefe7ff24c1",
+      "bytes": 392365
+    },
+    {
+      "filename": "audit-4.2.2-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/audit/4.2.2/2.fc45/data/signed/f577861e/src/audit-4.2.2-2.fc45.src.rpm",
+      "sha256": "17bc53dfc281354c2c1a37f9e1cc5a7018787ff786a87647657a2a14fd7fe1ca",
+      "bytes": 845906
+    },
+    {
+      "filename": "authselect-1.8.0-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/authselect/1.8.0/1.fc45/data/signed/f577861e/src/authselect-1.8.0-1.fc45.src.rpm",
+      "sha256": "fcc8b3418c74308032d98ec7e855ae0dd0c2eeb091a59273e3f20244daa5611b",
+      "bytes": 825025
+    },
+    {
+      "filename": "bash-5.3.15-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/bash/5.3.15/2.fc45/data/signed/f577861e/src/bash-5.3.15-2.fc45.src.rpm",
+      "sha256": "44ca10c7fe67c1a35d360871b2fde5d970227d7db361c8f3e8da5efd1d17accd",
+      "bytes": 11617801
+    },
+    {
+      "filename": "brotli-1.2.1-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/brotli/1.2.1/1.fc45/data/signed/f577861e/src/brotli-1.2.1-1.fc45.src.rpm",
+      "sha256": "d973c0cce0f6fdae031105e9e38b6588505fbe6cd7992249416a30998f9729d9",
+      "bytes": 686497
+    },
+    {
+      "filename": "bzip2-1.0.8-24.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/bzip2/1.0.8/24.fc45/data/signed/f577861e/src/bzip2-1.0.8-24.fc45.src.rpm",
+      "sha256": "64fedb00a1df0634c14c7076dcff352dec973cfc061abcdba4f5f04f61637988",
+      "bytes": 848296
+    },
+    {
+      "filename": "ca-certificates-2026.2.94_v10.0.405-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/ca-certificates/2026.2.94_v10.0.405/1.fc45/data/signed/f577861e/src/ca-certificates-2026.2.94_v10.0.405-1.fc45.src.rpm",
+      "sha256": "fba9490a853ac0825cb7ef1078b41ff2b43d9b8958e3ef49a3ef5786104ff697",
+      "bytes": 791336
+    },
+    {
+      "filename": "chkconfig-1.33-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/chkconfig/1.33/6.fc45/data/signed/f577861e/src/chkconfig-1.33-6.fc45.src.rpm",
+      "sha256": "1661cc54af254510592be56b67910e50890f527248be400468378f3527bcaeb4",
+      "bytes": 249513
+    },
+    {
+      "filename": "coreutils-9.11-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/coreutils/9.11/6.fc45/data/signed/f577861e/src/coreutils-9.11-6.fc45.src.rpm",
+      "sha256": "3273a95a037974d50a4db07fece82c7273989db36c0970d413bee18c55672268",
+      "bytes": 6750955
+    },
+    {
+      "filename": "cracklib-2.10.3-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/cracklib/2.10.3/2.fc45/data/signed/f577861e/src/cracklib-2.10.3-2.fc45.src.rpm",
+      "sha256": "4eb318aae544f182f85725bd205cc1cfe35e05b48bfeaf1fddf63ac081b88c9d",
+      "bytes": 6435145
+    },
+    {
+      "filename": "crypto-policies-20260713-2.gitc42da77.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/crypto-policies/20260713/2.gitc42da77.fc45/data/signed/f577861e/src/crypto-policies-20260713-2.gitc42da77.fc45.src.rpm",
+      "sha256": "126b92f38a0745608929a742c1c2d20b65503217d7dfb24eaa96ab23fafdea09",
+      "bytes": 184237
+    },
+    {
+      "filename": "curl-8.21.0-13.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/curl/8.21.0/13.fc45/data/signed/f577861e/src/curl-8.21.0-13.fc45.src.rpm",
+      "sha256": "4bde806c5463923bc621979d9faedf96444bf675d6aa55008b655c0132b20e0f",
+      "bytes": 3061561
+    },
+    {
+      "filename": "cyrus-sasl-2.1.28-37.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/cyrus-sasl/2.1.28/37.fc45/data/signed/f577861e/src/cyrus-sasl-2.1.28-37.fc45.src.rpm",
+      "sha256": "1cfc9314747c1dc5139f2832051018b953118447c5cb4f074ebcc64560d4e608",
+      "bytes": 4003257
+    },
+    {
+      "filename": "dnf5-5.4.10.0-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/dnf5/5.4.10.0/1.fc45/data/signed/f577861e/src/dnf5-5.4.10.0-1.fc45.src.rpm",
+      "sha256": "b62376680de5405b78195c151cd6614b3742b736f3d3f8f29d62891c43eba919",
+      "bytes": 3240583
+    },
+    {
+      "filename": "e2fsprogs-1.47.4-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/e2fsprogs/1.47.4/2.fc45/data/signed/f577861e/src/e2fsprogs-1.47.4-2.fc45.src.rpm",
+      "sha256": "de2cbf783f68eff71ab8b30a31fd5df8d5fb59a412dce0c77c00d86bb9d15ecc",
+      "bytes": 7754455
+    },
+    {
+      "filename": "elfutils-0.197-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/elfutils/0.197/1.fc45/data/signed/f577861e/src/elfutils-0.197-1.fc45.src.rpm",
+      "sha256": "fa0231169015469853b8ed1407f44f3617622fac04f971468813beaace21224b",
+      "bytes": 12337471
+    },
+    {
+      "filename": "fedora-release-45-14.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/fedora-release/45/14/data/signed/f577861e/src/fedora-release-45-14.src.rpm",
+      "sha256": "0c2a0b55f8351fd43e63652f5c624454aec8738d43de29f1c1e74ca059c37fbe",
+      "bytes": 160128
+    },
+    {
+      "filename": "fedora-repos-45-1.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/fedora-repos/45/1/data/signed/f577861e/src/fedora-repos-45-1.src.rpm",
+      "sha256": "bed2696cfd01396f3d649d1ab44fe8a90437dfe530a12ba64893e65c578d5729",
+      "bytes": 155257
+    },
+    {
+      "filename": "file-5.48-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/file/5.48/3.fc45/data/signed/f577861e/src/file-5.48-3.fc45.src.rpm",
+      "sha256": "a1826293a176959c917f6c65feddd0733674a101632407c061ff062e55add94a",
+      "bytes": 2794901
+    },
+    {
+      "filename": "filesystem-3.18-59.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/filesystem/3.18/59.fc45/data/signed/f577861e/src/filesystem-3.18-59.fc45.src.rpm",
+      "sha256": "16e4d8e3bc11cd95c61d67b2017b7371c3341b15b2fa8e70a004af6da663c490",
+      "bytes": 342810
+    },
+    {
+      "filename": "findutils-4.11.0-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/findutils/4.11.0/2.fc45/data/signed/f577861e/src/findutils-4.11.0-2.fc45.src.rpm",
+      "sha256": "b3a4f1c897c15fed96ca369d9cba61ef9315bb9745b280fd6e4428d5797e773a",
+      "bytes": 2537850
+    },
+    {
+      "filename": "fips-provider-1.5.3-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/fips-provider/1.5.3/2.fc45/data/signed/f577861e/src/fips-provider-1.5.3-2.fc45.src.rpm",
+      "sha256": "a7357f30ccabf249d47f3bc41bb4bcfc6b0cd28a6348e8bf7b87649da8d70768",
+      "bytes": 57167322
+    },
+    {
+      "filename": "fmt-12.1.0-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/fmt/12.1.0/3.fc45/data/signed/f577861e/src/fmt-12.1.0-3.fc45.src.rpm",
+      "sha256": "0ce79d800041ad997684f6646e53f221143ce84a89f7dfbe6021903ee1e5bbe7",
+      "bytes": 736802
+    },
+    {
+      "filename": "fsverity-utils-1.7-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/fsverity-utils/1.7/4.fc45/data/signed/f577861e/src/fsverity-utils-1.7-4.fc45.src.rpm",
+      "sha256": "188b9e7a131a1852ce4bb9cdf4e33141002f8b79c412013bd420330588c8a64d",
+      "bytes": 66724
+    },
+    {
+      "filename": "gawk-5.4.1-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gawk/5.4.1/1.fc45/data/signed/f577861e/src/gawk-5.4.1-1.fc45.src.rpm",
+      "sha256": "8e02fbf85b635c74579ba30a6074cfe32643475dc338cb2b952722aff6861b99",
+      "bytes": 3909000
+    },
+    {
+      "filename": "gcc-16.2.1-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gcc/16.2.1/3.fc45/data/signed/f577861e/src/gcc-16.2.1-3.fc45.src.rpm",
+      "sha256": "2cd86e16d008273a91a9241fc2c38fa0352a2255e4754c84b275544e99f960c5",
+      "bytes": 104062381
+    },
+    {
+      "filename": "gdbm-1.23-12.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gdbm/1.23/12.fc45/data/signed/f577861e/src/gdbm-1.23-12.fc45.src.rpm",
+      "sha256": "41c854c50a8696ce5bcb2bfab9fd60681c68d1b196fd11fbd75c85d0591a6416",
+      "bytes": 1152107
+    },
+    {
+      "filename": "glib2-2.90.2-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/glib2/2.90.2/1.fc45/data/signed/f577861e/src/glib2-2.90.2-1.fc45.src.rpm",
+      "sha256": "e9f41ed2a59e8cbfc697748e29e8cdcb04c340e97f1209d25139c324ecd5e246",
+      "bytes": 5969772
+    },
+    {
+      "filename": "glibc-2.44-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/glibc/2.44/3.fc45/data/signed/f577861e/src/glibc-2.44-3.fc45.src.rpm",
+      "sha256": "48f85abda7b9cb5cae06a433ec3f31aa94831de5726d05792233d7bbb3eed4d5",
+      "bytes": 22336143
+    },
+    {
+      "filename": "gmp-6.3.0-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gmp/6.3.0/6.fc45/data/signed/f577861e/src/gmp-6.3.0-6.fc45.src.rpm",
+      "sha256": "48ef77c98d9d3d3cb5dd3fdfcfdf9cbf1378a6f1654fde9e42ad8bc12fb60253",
+      "bytes": 2173800
+    },
+    {
+      "filename": "gnulib-l10n-20241231-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gnulib-l10n/20241231/4.fc45/data/signed/f577861e/src/gnulib-l10n-20241231-4.fc45.src.rpm",
+      "sha256": "49c6b78420fa0c7a977ea786607e77050fef35221ec21856af22a16a82d73d16",
+      "bytes": 802393
+    },
+    {
+      "filename": "gnupg2-2.4.9-18.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gnupg2/2.4.9/18.fc45/data/signed/f577861e/src/gnupg2-2.4.9-18.fc45.src.rpm",
+      "sha256": "f2918a44b884bb888ac2b311cb2c838c2c18f33874f61ad2508aab645585dd10",
+      "bytes": 8179533
+    },
+    {
+      "filename": "gnutls-3.8.14-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gnutls/3.8.14/1.fc45/data/signed/f577861e/src/gnutls-3.8.14-1.fc45.src.rpm",
+      "sha256": "6cced51bead3d5345c5640e00f4123f21b5b1f51201a18fc4b294e9772264953",
+      "bytes": 55740117
+    },
+    {
+      "filename": "grep-3.12-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/grep/3.12/4.fc45/data/signed/f577861e/src/grep-3.12-4.fc45.src.rpm",
+      "sha256": "7a2776eb0d425365e30dfda4781cdf952a418e6325ec32ec7c98e7c038682b85",
+      "bytes": 2159936
+    },
+    {
+      "filename": "gzip-1.14-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/gzip/1.14/4.fc45/data/signed/f577861e/src/gzip-1.14-4.fc45.src.rpm",
+      "sha256": "fb8a90c4c0bca7492c82a8b3c9236669f7c91468cfd50b53212b82242b8d86f7",
+      "bytes": 939337
+    },
+    {
+      "filename": "ima-evm-utils-1.7-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/ima-evm-utils/1.7/1.fc45/data/signed/f577861e/src/ima-evm-utils-1.7-1.fc45.src.rpm",
+      "sha256": "ec4c104b32f52c090a01f822d05e0cfcd630b38a250e4cb94c117983b23ed95d",
+      "bytes": 452924
+    },
+    {
+      "filename": "json-c-0.18-9.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/json-c/0.18/9.fc45/data/signed/f577861e/src/json-c-0.18-9.fc45.src.rpm",
+      "sha256": "e6697d8cc13af690eef1737a906e4896eda65d57fec306b9104132a8bf362509",
+      "bytes": 444321
+    },
+    {
+      "filename": "keyutils-1.6.3-8.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/keyutils/1.6.3/8.fc45/data/signed/f577861e/src/keyutils-1.6.3-8.fc45.src.rpm",
+      "sha256": "783c2b447128aac22c20e0c49731f5e1810aa373cb0fd202a838abc9c10c1674",
+      "bytes": 163610
+    },
+    {
+      "filename": "krb5-1.22.3-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/krb5/1.22.3/1.fc45/data/signed/f577861e/src/krb5-1.22.3-1.fc45.src.rpm",
+      "sha256": "977c6d4906f4694fb69933c934df1cf6e3ada3e28ca5fd4b9520dcd6d9bbca9f",
+      "bytes": 9073658
+    },
+    {
+      "filename": "libarchive-3.8.9-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libarchive/3.8.9/2.fc45/data/signed/f577861e/src/libarchive-3.8.9-2.fc45.src.rpm",
+      "sha256": "70dcf01a5fb176e119fa4bbe7c16d2d33a2f5d95c6f95d096cec46d7e9cb1984",
+      "bytes": 9145953
+    },
+    {
+      "filename": "libassuan-2.5.7-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libassuan/2.5.7/6.fc45/data/signed/f577861e/src/libassuan-2.5.7-6.fc45.src.rpm",
+      "sha256": "74e268a43cfd029815f579fa7705fb880503666b55d1709c1110a3425c925e9d",
+      "bytes": 635733
+    },
+    {
+      "filename": "libcap-2.78-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libcap/2.78/2.fc45/data/signed/f577861e/src/libcap-2.78-2.fc45.src.rpm",
+      "sha256": "c8d2b00401b8950209be593efff5e51cbb54e8c6abeb6f6ef369809e85195855",
+      "bytes": 308349
+    },
+    {
+      "filename": "libcap-ng-1.0-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libcap-ng/1.0/1.fc45/data/signed/f577861e/src/libcap-ng-1.0-1.fc45.src.rpm",
+      "sha256": "00f54f53dddce47d2d14f06f59f4b19f37287b01bd0e7ebf534e95bc8f95af1a",
+      "bytes": 318284
+    },
+    {
+      "filename": "libcbor-0.14.0-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libcbor/0.14.0/3.fc45/data/signed/f577861e/src/libcbor-0.14.0-3.fc45.src.rpm",
+      "sha256": "bd6b0ba02a2360702ce210c63a215d5ce615c077f56e4110b93f5a02bbb10b0d",
+      "bytes": 337507
+    },
+    {
+      "filename": "libeconf-0.7.9-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libeconf/0.7.9/4.fc45/data/signed/f577861e/src/libeconf-0.7.9-4.fc45.src.rpm",
+      "sha256": "819f5cc502e1aa443005b91e82a21da5a28d1eaa0f93dc5b527bc8cf75ecad2b",
+      "bytes": 278258
+    },
+    {
+      "filename": "libevent-2.1.13-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libevent/2.1.13/1.fc45/data/signed/f577861e/src/libevent-2.1.13-1.fc45.src.rpm",
+      "sha256": "32775d643793a1350dc30954bb826e9051df9d2e0fa7fdd13da00d88946d4461",
+      "bytes": 1164957
+    },
+    {
+      "filename": "libffi-3.5.2-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libffi/3.5.2/3.fc45/data/signed/f577861e/src/libffi-3.5.2-3.fc45.src.rpm",
+      "sha256": "8f10055008ae4c4da5b58f4f65ba6b1b3cf880ef35d01c11709b682cd9852caa",
+      "bytes": 1457400
+    },
+    {
+      "filename": "libfido2-1.17.0-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libfido2/1.17.0/6.fc45/data/signed/f577861e/src/libfido2-1.17.0-6.fc45.src.rpm",
+      "sha256": "04d5e0d31642b9d0d132f1adffeeefac23154783f234c2c46411b68b65f346fa",
+      "bytes": 907801
+    },
+    {
+      "filename": "libgcrypt-1.12.2-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libgcrypt/1.12.2/2.fc45/data/signed/f577861e/src/libgcrypt-1.12.2-2.fc45.src.rpm",
+      "sha256": "8725a1287f498868d652a054d0f6119c0bfbdc5b1800d74a2de2b47a8f90b189",
+      "bytes": 4529039
+    },
+    {
+      "filename": "libgpg-error-1.61-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libgpg-error/1.61/2.fc45/data/signed/f577861e/src/libgpg-error-1.61-2.fc45.src.rpm",
+      "sha256": "e593991ee5155f51139cc3406356efc190d0c3ca6bc48f586c26d12a3b8a5ed5",
+      "bytes": 1160700
+    },
+    {
+      "filename": "libidn2-2.3.8-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libidn2/2.3.8/4.fc45/data/signed/f577861e/src/libidn2-2.3.8-4.fc45.src.rpm",
+      "sha256": "99f5491cdbff94f6f450078dc98df446803b484a55d41c27ec05eb35d819eafb",
+      "bytes": 2250535
+    },
+    {
+      "filename": "libksba-1.8.0-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libksba/1.8.0/3.fc45/data/signed/f577861e/src/libksba-1.8.0-3.fc45.src.rpm",
+      "sha256": "8355e0613ed5e3f3390c3f6f04a868103df86b3511b19ba8b736c01a23e6fc3f",
+      "bytes": 751562
+    },
+    {
+      "filename": "libmodulemd-2.15.4-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libmodulemd/2.15.4/1.fc45/data/signed/f577861e/src/libmodulemd-2.15.4-1.fc45.src.rpm",
+      "sha256": "a1b0b70f3dc01442393b3d2e4323c77da92f4c3f3dac952ea32f636d26c1874d",
+      "bytes": 378824
+    },
+    {
+      "filename": "libnsl2-2.0.1-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libnsl2/2.0.1/6.fc45/data/signed/f577861e/src/libnsl2-2.0.1-6.fc45.src.rpm",
+      "sha256": "b6712eae65b4b179d9605a81c09208776879fffba512c78d6c64b842c891e0ba",
+      "bytes": 67990
+    },
+    {
+      "filename": "libpsl-0.23.1-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libpsl/0.23.1/1.fc45/data/signed/f577861e/src/libpsl-0.23.1-1.fc45.src.rpm",
+      "sha256": "05cf995a3653005a45acc5ba881155119a42ddb1a016aba16c4555395878e145",
+      "bytes": 7800927
+    },
+    {
+      "filename": "libpwquality-1.4.5-18.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libpwquality/1.4.5/18.fc45/data/signed/f577861e/src/libpwquality-1.4.5-18.fc45.src.rpm",
+      "sha256": "8be0399bc2aa51ee87a772db9270b69bb41092802df51956031676035d9c03ed",
+      "bytes": 462728
+    },
+    {
+      "filename": "librepo-1.22.1-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/librepo/1.22.1/1.fc45/data/signed/f577861e/src/librepo-1.22.1-1.fc45.src.rpm",
+      "sha256": "92548df2feb0e7939c8f1584782e64fb0e7c9ff3240dfec6ca77cff1c6aae737",
+      "bytes": 904997
+    },
+    {
+      "filename": "libselinux-3.11-5.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libselinux/3.11/5.fc45/data/signed/f577861e/src/libselinux-3.11-5.fc45.src.rpm",
+      "sha256": "754b23fef47fc75c071b794287d69f147b1f6add814884cfe8000cc6a37f3fd6",
+      "bytes": 408679
+    },
+    {
+      "filename": "libsemanage-3.11-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libsemanage/3.11/4.fc45/data/signed/f577861e/src/libsemanage-3.11-4.fc45.src.rpm",
+      "sha256": "490bc7a5af93ac38d3aa43539bdbc3243ea0218789c3ba02fd08e19044965743",
+      "bytes": 315648
+    },
+    {
+      "filename": "libsepol-3.11-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libsepol/3.11/2.fc45/data/signed/f577861e/src/libsepol-3.11-2.fc45.src.rpm",
+      "sha256": "bef4a43c54ef9432370c9ce8dbd6ce3cee563253299d7c0fdf07f90b07e007b8",
+      "bytes": 641730
+    },
+    {
+      "filename": "libsolv-0.7.41-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libsolv/0.7.41/1.fc45/data/signed/f577861e/src/libsolv-0.7.41-1.fc45.src.rpm",
+      "sha256": "56e1c50c07f66740b623091389bf0649705b7ffcacf0eb0efd971c5e338e63ee",
+      "bytes": 820674
+    },
+    {
+      "filename": "libssh-0.12.2-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libssh/0.12.2/1.fc45/data/signed/f577861e/src/libssh-0.12.2-1.fc45.src.rpm",
+      "sha256": "2b14ec0ae2e3fb7344a7aa1ac57df662cb81ee2353cb0aeff57c72acf50c54f1",
+      "bytes": 801819
+    },
+    {
+      "filename": "libtasn1-4.21.0-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libtasn1/4.21.0/2.fc45/data/signed/f577861e/src/libtasn1-4.21.0-2.fc45.src.rpm",
+      "sha256": "a2b9ff8c0be35a7552bb295642c3dc46078c86acac4f9584c51bf252401ebbf7",
+      "bytes": 1847193
+    },
+    {
+      "filename": "libtirpc-1.3.8-0.rc1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libtirpc/1.3.8/0.rc1.fc45/data/signed/f577861e/src/libtirpc-1.3.8-0.rc1.fc45.src.rpm",
+      "sha256": "2e210e98e10b934f6d1072adbb1ca7327668314b704721bdb92ee8589060101b",
+      "bytes": 617859
+    },
+    {
+      "filename": "libtool-2.5.4-11.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libtool/2.5.4/11.fc45/data/signed/f577861e/src/libtool-2.5.4-11.fc45.src.rpm",
+      "sha256": "40cfa7c2f951b5aff7f871e18580c1cbfab758c6b76540403cbe0bb4d942ca67",
+      "bytes": 1124991
+    },
+    {
+      "filename": "libunistring-1.1-12.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libunistring/1.1/12.fc45/data/signed/f577861e/src/libunistring-1.1-12.fc45.src.rpm",
+      "sha256": "be3d1667ed6d45075a90bab2856eec8715ff3693822a0877e8d435707f2e1ae0",
+      "bytes": 2422969
+    },
+    {
+      "filename": "libusb1-1.0.30-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libusb1/1.0.30/2.fc45/data/signed/f577861e/src/libusb1-1.0.30-2.fc45.src.rpm",
+      "sha256": "070bddc79c7a5b0efe4757c028cb1bd929e797d660b59bfff8fbb8f53c256e41",
+      "bytes": 704960
+    },
+    {
+      "filename": "libverto-0.3.2-13.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libverto/0.3.2/13.fc45/data/signed/f577861e/src/libverto-0.3.2-13.fc45.src.rpm",
+      "sha256": "af0abe1d6cca49e58d0032f7adef7c1427c7fb82732668266f7c572721e76e67",
+      "bytes": 410893
+    },
+    {
+      "filename": "libxcrypt-4.5.2-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libxcrypt/4.5.2/4.fc45/data/signed/f577861e/src/libxcrypt-4.5.2-4.fc45.src.rpm",
+      "sha256": "19fd7d93c3669cf3ea15967a03fd54944cc4761734cbae2a106902a47e1e12a4",
+      "bytes": 750412
+    },
+    {
+      "filename": "libxml2-2.15.4-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libxml2/2.15.4/1.fc45/data/signed/f577861e/src/libxml2-2.15.4-1.fc45.src.rpm",
+      "sha256": "fac63bee88fcd66e40dba003a81716f7baf3e62b17ac7384baa2845c8a2ded37",
+      "bytes": 3223537
+    },
+    {
+      "filename": "libyaml-0.2.5-19.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/libyaml/0.2.5/19.fc45/data/signed/f577861e/src/libyaml-0.2.5-19.fc45.src.rpm",
+      "sha256": "d3e1ca71e4e4037083d2e3d8dacd7fd5d3490190da5678ebd493b70c08a78546",
+      "bytes": 651517
+    },
+    {
+      "filename": "lua-5.5.1-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/lua/5.5.1/2.fc45/data/signed/f577861e/src/lua-5.5.1-2.fc45.src.rpm",
+      "sha256": "cd55272bf11c1c51bf29c1d2e9feffa7e0b2d0ab23f6326614eb71b6e4fdd337",
+      "bytes": 980775
+    },
+    {
+      "filename": "lz4-1.10.0-5.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/lz4/1.10.0/5.fc45/data/signed/f577861e/src/lz4-1.10.0-5.fc45.src.rpm",
+      "sha256": "14398a4c2113f3743772bfe6c5ff6cd39c0e1dce844e1ad1d1abb783ee819a48",
+      "bytes": 412082
+    },
+    {
+      "filename": "mpfr-4.2.2-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/mpfr/4.2.2/4.fc45/data/signed/f577861e/src/mpfr-4.2.2-4.fc45.src.rpm",
+      "sha256": "a8f8ac0c04e3e1e848c416d85e128b80a3fd8c0f75ace19a59656cd0af8f8b54",
+      "bytes": 1537399
+    },
+    {
+      "filename": "ncurses-6.6-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/ncurses/6.6/3.fc45/data/signed/f577861e/src/ncurses-6.6-3.fc45.src.rpm",
+      "sha256": "8c8efaec90e57b0e8affabeee6890013309c6bdeb02e31f3214cc9f838daeb22",
+      "bytes": 3859817
+    },
+    {
+      "filename": "nettle-4.0-5.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/nettle/4.0/5.fc45/data/signed/f577861e/src/nettle-4.0-5.fc45.src.rpm",
+      "sha256": "01789c513981b753c4b8bd21e263816574b650f3a4ab8ecce65cb4249000d8ce",
+      "bytes": 2697781
+    },
+    {
+      "filename": "nghttp2-1.69.0-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/nghttp2/1.69.0/6.fc45/data/signed/f577861e/src/nghttp2-1.69.0-6.fc45.src.rpm",
+      "sha256": "5079e283fe892749dbe006b856f5088f394f7eb6fcbda67dc739e5218681d32a",
+      "bytes": 1762717
+    },
+    {
+      "filename": "nghttp3-1.19.0-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/nghttp3/1.19.0/1.fc45/data/signed/f577861e/src/nghttp3-1.19.0-1.fc45.src.rpm",
+      "sha256": "50d2305eee9a4b639075857942df319433111b789b027872e0574a82d82b5a93",
+      "bytes": 441867
+    },
+    {
+      "filename": "ngtcp2-1.22.1-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/ngtcp2/1.22.1/3.fc45/data/signed/f577861e/src/ngtcp2-1.22.1-3.fc45.src.rpm",
+      "sha256": "557f0910ed565fd74c296d08f7fbb3163962f1708ce11d5eb1dc6d171648007a",
+      "bytes": 732780
+    },
+    {
+      "filename": "npth-1.8-5.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/npth/1.8/5.fc45/data/signed/f577861e/src/npth-1.8-5.fc45.src.rpm",
+      "sha256": "34acaf539d58ee2b94d9600508a659ac82974cfa5e049e34a0ede593ebc17697",
+      "bytes": 344967
+    },
+    {
+      "filename": "openldap-2.6.16-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/openldap/2.6.16/1.fc45/data/signed/f577861e/src/openldap-2.6.16-1.fc45.src.rpm",
+      "sha256": "7043d58c1084a8ee5c7d53f88b1b1e7471cb22431a72527b6300939f41fefd71",
+      "bytes": 6667022
+    },
+    {
+      "filename": "openssl-4.0.4-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/openssl/4.0.4/1.fc45/data/signed/f577861e/src/openssl-4.0.4-1.fc45.src.rpm",
+      "sha256": "f2d7abfa49f4a6d71db8efc6acda2dd523478de020982fca628ae64363bc57cb",
+      "bytes": 55378284
+    },
+    {
+      "filename": "p11-kit-0.26.6-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/p11-kit/0.26.6/1.fc45/data/signed/f577861e/src/p11-kit-0.26.6-1.fc45.src.rpm",
+      "sha256": "37227ef52942896c24ec2c65e65954f87bc3a577f780da38fff1ce638e86db60",
+      "bytes": 1222640
+    },
+    {
+      "filename": "pam-1.7.2-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/pam/1.7.2/4.fc45/data/signed/f577861e/src/pam-1.7.2-4.fc45.src.rpm",
+      "sha256": "bd0d8648a07cfab24e6ac27d95090ddb0caa73271cdf5cf4d3695bea35b9b52f",
+      "bytes": 672232
+    },
+    {
+      "filename": "pcre2-10.49-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/pcre2/10.49/1.fc45/data/signed/f577861e/src/pcre2-10.49-1.fc45.src.rpm",
+      "sha256": "ae9bb995b022f44fbd5497b0ac3a7ceb44782fa75c0f389c303368863a216432",
+      "bytes": 2247505
+    },
+    {
+      "filename": "popt-1.19-11.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/popt/1.19/11.fc45/data/signed/f577861e/src/popt-1.19-11.fc45.src.rpm",
+      "sha256": "e3ed67b78a5ec8ebd5525b3f72364433c13cba815d38862a5cc6d3f67de656ae",
+      "bytes": 625082
+    },
+    {
+      "filename": "publicsuffix-list-20261213-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/publicsuffix-list/20261213/1.fc45/data/signed/f577861e/src/publicsuffix-list-20261213-1.fc45.src.rpm",
+      "sha256": "0fdb853f493ec89cec53d148e8d297f6076e1fc0dd0018aebb75aa2f59a10248",
+      "bytes": 122849
+    },
+    {
+      "filename": "readline-8.3-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/readline/8.3/6.fc45/data/signed/f577861e/src/readline-8.3-6.fc45.src.rpm",
+      "sha256": "8760e3bf869dd3902ba779eeb3bdbe6f72e71594a497b5844d89575d4d2f2eba",
+      "bytes": 3461963
+    },
+    {
+      "filename": "redhat-systemd-presets-102-4.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/redhat-systemd-presets/102/4.fc45/data/signed/f577861e/src/redhat-systemd-presets-102-4.fc45.src.rpm",
+      "sha256": "ff40c58e2abb7b16fe1478794483a88a9f1d6f3314787e4510494bb29b77049a",
+      "bytes": 22503
+    },
+    {
+      "filename": "rootfiles-9.0-8.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/rootfiles/9.0/8.fc45/data/signed/f577861e/src/rootfiles-9.0-8.fc45.src.rpm",
+      "sha256": "8ee97417597693bccdfdd137f5154deed6652c120977ec18495cbb37b165c005",
+      "bytes": 23142
+    },
+    {
+      "filename": "rpm-6.1.0-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/rpm/6.1.0/1.fc45/data/signed/f577861e/src/rpm-6.1.0-1.fc45.src.rpm",
+      "sha256": "8fb6b7f875aba4f59c4503293752475cf43bd91bb7f4169425de9aa359050d3a",
+      "bytes": 1610119
+    },
+    {
+      "filename": "rust-rpm-sequoia-1.10.3-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/rust-rpm-sequoia/1.10.3/2.fc45/data/signed/f577861e/src/rust-rpm-sequoia-1.10.3-2.fc45.src.rpm",
+      "sha256": "16d8a1ba93448e9f0eda4ec69831c7c4c227c49238a0ffd919b5d9a1527a2e50",
+      "bytes": 130324
+    },
+    {
+      "filename": "sdbus-cpp-2.3.1-3.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/sdbus-cpp/2.3.1/3.fc45/data/signed/f577861e/src/sdbus-cpp-2.3.1-3.fc45.src.rpm",
+      "sha256": "74fe89d9fc25d9a7f9d9f477ae49deb4521b93da67fa18a42261e404e8b98113",
+      "bytes": 285882
+    },
+    {
+      "filename": "sed-4.10-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/sed/4.10/2.fc45/data/signed/f577861e/src/sed-4.10-2.fc45.src.rpm",
+      "sha256": "f62e341b85255b3dfcbb6f1cdc60fd81d24c9c283cf64d5cd0e17b0ec9b964ba",
+      "bytes": 1836858
+    },
+    {
+      "filename": "setup-2.15.1-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/setup/2.15.1/2.fc45/data/signed/f577861e/src/setup-2.15.1-2.fc45.src.rpm",
+      "sha256": "4147dce0ece259797431c4c834f4b99e7eff4bb377cfa69ce870e44769c623bc",
+      "bytes": 249941
+    },
+    {
+      "filename": "shadow-utils-4.20.5-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/shadow-utils/4.20.5/1.fc45/data/signed/f577861e/src/shadow-utils-4.20.5-1.fc45.src.rpm",
+      "sha256": "5ec98f4107648ff15a65615d8d2c714847b06cf40f2a0203f69b269847e497cd",
+      "bytes": 2469742
+    },
+    {
+      "filename": "sqlite-3.54.1-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/sqlite/3.54.1/2.fc45/data/signed/f577861e/src/sqlite-3.54.1-2.fc45.src.rpm",
+      "sha256": "4b964fd751d7b72bf1638f26152c0f41c3ffb9f6e0dcd8b73d7d0e2f256a68ad",
+      "bytes": 26311266
+    },
+    {
+      "filename": "sudo-1.9.17-19.p2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/sudo/1.9.17/19.p2.fc45/data/signed/f577861e/src/sudo-1.9.17-19.p2.fc45.src.rpm",
+      "sha256": "5a793fca21c61c3e54500593a42d7be92886f8011fd4621b8d4d5871899525bf",
+      "bytes": 5487897
+    },
+    {
+      "filename": "systemd-262.2-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/systemd/262.2/1.fc45/data/signed/f577861e/src/systemd-262.2-1.fc45.src.rpm",
+      "sha256": "980ddad8a15480d537f6938ade70da5847e1dc2b9a2d0fa4c193e1aee3545ada",
+      "bytes": 19232612
+    },
+    {
+      "filename": "tar-1.35-10.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/tar/1.35/10.fc45/data/signed/f577861e/src/tar-1.35-10.fc45.src.rpm",
+      "sha256": "869d08157eff9e9ebc429f0fbfaab178bf305e059ab4d8186401c1b348381943",
+      "bytes": 2444312
+    },
+    {
+      "filename": "tpm2-tss-4.2.3-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/tpm2-tss/4.2.3/1.fc45/data/signed/f577861e/src/tpm2-tss-4.2.3-1.fc45.src.rpm",
+      "sha256": "897131c01192741420b94758db1d228dff00fbd9d50d217b5cf5083c6701a1e2",
+      "bytes": 1961280
+    },
+    {
+      "filename": "tzdata-2026f-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/tzdata/2026f/1.fc45/data/signed/f577861e/src/tzdata-2026f-1.fc45.src.rpm",
+      "sha256": "1b3959b461b0479b8b8bb5ac221d5e5005c095637e3398d349856f76ce146791",
+      "bytes": 942230
+    },
+    {
+      "filename": "util-linux-2.42.4-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/util-linux/2.42.4/1.fc45/data/signed/f577861e/src/util-linux-2.42.4-1.fc45.src.rpm",
+      "sha256": "72a7fde7d2cd980b3376b29a3c9c194d3f805460c293850b29bd6818252765d8",
+      "bytes": 10793227
+    },
+    {
+      "filename": "vim-9.2.1514-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/vim/9.2.1514/1.fc45/data/signed/f577861e/src/vim-9.2.1514-1.fc45.src.rpm",
+      "sha256": "f260212dbbd0e6514bb353f68dc3575aedefdfd91d91625cc1b4726104928b80",
+      "bytes": 16349636
+    },
+    {
+      "filename": "xz-5.8.3-2.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/xz/5.8.3/2.fc45/data/signed/f577861e/src/xz-5.8.3-2.fc45.src.rpm",
+      "sha256": "aec4e3b940c25cc4c919b89fc1f46329dda56c5f9119502576a823e26ec4fba2",
+      "bytes": 2817553
+    },
+    {
+      "filename": "zchunk-1.5.5-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/zchunk/1.5.5/1.fc45/data/signed/f577861e/src/zchunk-1.5.5-1.fc45.src.rpm",
+      "sha256": "3e4ba4a381d91add9f04837922e01b7762d7662c4491049c9ec33a7b2e8d0ccd",
+      "bytes": 1547271
+    },
+    {
+      "filename": "zlib-ng-2.3.3-6.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/zlib-ng/2.3.3/6.fc45/data/signed/f577861e/src/zlib-ng-2.3.3-6.fc45.src.rpm",
+      "sha256": "2c12f10165dd9936254566cb6a609687e7716a31461b05c228cb45ba311e8a83",
+      "bytes": 2467912
+    },
+    {
+      "filename": "zstd-1.6.0-1.fc45.src.rpm",
+      "url": "https://kojipkgs.fedoraproject.org/packages/zstd/1.6.0/1.fc45/data/signed/f577861e/src/zstd-1.6.0-1.fc45.src.rpm",
+      "sha256": "22b0d041b112ddc2b4aa58fe9b83eab4d33399011e7260768362a2d78127f022",
+      "bytes": 2588506
+    }
+  ]
+}

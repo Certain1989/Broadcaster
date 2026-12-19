@@ -78,3 +78,8 @@ path = ["tools/maintenance/fedora-image-lock.json", "docs/ci-image-receipts/*.js
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Broadcaster contributors"
 SPDX-License-Identifier = "CC0-1.0"
+
+[[annotations]]
+path = "tools/maintenance/fedora-publisher/verified-sources.json"
+SPDX-FileCopyrightText = "2026 Broadcaster contributors"
+SPDX-License-Identifier = "CC0-1.0"

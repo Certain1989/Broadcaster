@@ -1,0 +1,43 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Publish the qualified Fedora CI image once
+
+on:
+  push:
+    branches: [maintenance/publish-fedora-image-once]
+    paths: [.github/workflows/publish-fedora-image-once.yml]
+
+permissions: {}
+
+concurrency:
+  group: publish-fedora-image-once
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'Certain1989/Broadcaster' && github.event.created && github.run_attempt == 1
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    container:
+      image: docker.io/library/debian:13-slim@sha256:353279db7fe205451ab3aaf24621c31ce51c344b72fc8a1e9e8003dc03833747
+    steps:
+      - name: Install tools from signed Debian packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates curl git python3 skopeo=1.18.0+ds1-1+b5
+          test "$(skopeo --version)" = 'skopeo version 1.18.0'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Recover and verify the exact Fedora image and sources
+        shell: bash
+        run: bash tools/maintenance/fedora-publisher/prepare.sh "$RUNNER_TEMP/fedora-publisher"
+      - name: Publish and verify the two digest-addressed artifacts
+        env:
+          GHCR_PUBLISH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: bash tools/maintenance/fedora-publisher/publish.sh "$RUNNER_TEMP/fedora-publisher"
