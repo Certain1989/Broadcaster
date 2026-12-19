@@ -1,0 +1,67 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Verify anonymous Fedora image cold pulls
+on:
+  push:
+    branches: [maintenance/verify-fedora-image-cold-pulls]
+    paths: [.github/workflows/verify-fedora-image-cold-pulls.yml]
+permissions: {}
+jobs:
+  cold-pull:
+    if: github.repository == 'Certain1989/Broadcaster'
+    name: Cold pull (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: amd64
+            machine: x86_64
+            child: sha256:f60cfc1035b15bbe547d131d45dd54c18cf8c885f8dcfc1c5bfaa651d3535e75
+          - runner: ubuntu-24.04-arm
+            arch: arm64
+            machine: aarch64
+            child: sha256:0496023097b9b9ea2a8e627d3b4d08efd1c53e6783628e714edcd5159c4026b5
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    steps:
+      - name: Pull and run the pinned Fedora image without credentials
+        env:
+          ARCH: ${{ matrix.arch }}
+          MACHINE: ${{ matrix.machine }}
+          CHILD: ${{ matrix.child }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = "$MACHINE"
+          repo=ghcr.io/certain1989/broadcaster-ci-fedora
+          index=sha256:16145613663a5e031a1c63d18496399a5a3479833d306c039d8f8c337cae66e3
+          image="$repo@$index"
+          export DOCKER_CONFIG
+          DOCKER_CONFIG=$(mktemp -d)
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '{}\n' > "$DOCKER_CONFIG/config.json"
+          if docker image inspect "$image" >/dev/null 2>&1; then
+            echo 'Expected a fresh runner without this local image' >&2
+            exit 1
+          fi
+          docker buildx imagetools inspect --raw "$image" > "$DOCKER_CONFIG/index.json"
+          printf '%s  %s\n' "${index#sha256:}" "$DOCKER_CONFIG/index.json" | sha256sum --check
+          child=$(jq -er --arg arch "$ARCH" '.manifests | map(select(.platform.os == "linux" and .platform.architecture == $arch)) | if length == 1 then .[0].digest else error("Expected one native descriptor") end' "$DOCKER_CONFIG/index.json")
+          test "$child" = "$CHILD"
+          docker buildx imagetools inspect --raw "$repo@$child" > "$DOCKER_CONFIG/child.json"
+          printf '%s  %s\n' "${child#sha256:}" "$DOCKER_CONFIG/child.json" | sha256sum --check
+          docker pull --platform "linux/$ARCH" "$image"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" = "linux/$ARCH"
+          expected_layers=$(docker buildx imagetools inspect --format '{{json .Image}}' "$repo@$child" | jq -ce '.rootfs.diff_ids | select(length > 0)')
+          actual_layers=$(docker image inspect --format '{{json .RootFS.Layers}}' "$image" | jq -ce '.')
+          test "$actual_layers" = "$expected_layers"
+          docker run --pull=never --rm --platform "linux/$ARCH" --network none --read-only --cap-drop ALL \
+            -e "EXPECTED_MACHINE=$MACHINE" "$image" /bin/sh -ec '
+              test "$(uname -m)" = "$EXPECTED_MACHINE"
+              . /usr/lib/os-release
+              test "$ID" = fedora
+              test "$VERSION_ID" = 45
+              printf "%s  %s\n" 001ecbaf59d613706b9f748b3d70eb1bd7f8923fa5a223172e99d41038b4e49e /usr/lib/os-release | sha256sum --check
+            '
+          printf 'Anonymous native cold pull passed for %s with child %s\n' "$ARCH" "$child" | tee -a "$GITHUB_STEP_SUMMARY"
