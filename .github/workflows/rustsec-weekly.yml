@@ -9,6 +9,13 @@ on:
   workflow_dispatch:
   pull_request:
     paths:
+      - 'tools/maintenance/container_pins.py'
+      - 'tools/maintenance/test_container_pins.py'
+      - 'tools/maintenance/fedora_image_retention.py'
+      - 'tools/maintenance/test_fedora_image_retention.py'
+      - 'tools/maintenance/fedora-image-lock.json'
+      - 'docs/ci-image-receipts/**'
+      - '.github/workflows/fedora-image.yml'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - '.github/workflows/rustsec-weekly.yml'
@@ -22,12 +29,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  fedora-image:
+    uses: ./.github/workflows/fedora-image.yml
+    permissions:
+      contents: read
+    with:
+      checkout-pr-head: true
   rustsec:
+    needs: fedora-image
     if: github.repository == 'Certain1989/Broadcaster'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Install signed checkout prerequisites
         run: >-
