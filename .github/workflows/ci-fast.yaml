@@ -18,11 +18,16 @@ permissions:
   contents: read
 
 jobs:
+  fedora-image:
+    uses: ./.github/workflows/fedora-image.yml
+    permissions:
+      contents: read
   fast:
+    needs: fedora-image
     name: "Fast / Rust + GTK + SQLite"
     runs-on: ubuntu-24.04
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Install signed checkout prerequisites
         run: >-

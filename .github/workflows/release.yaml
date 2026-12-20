@@ -30,16 +30,22 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  fedora-image:
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder' || github.head_ref == 'maintenance/fedora-image-retention') && github.event.pull_request.head.repo.full_name == github.repository))
+    uses: ./.github/workflows/fedora-image.yml
+    permissions:
+      contents: read
   source-check:
+    needs: fedora-image
     name: Release source verification
     # Only maintainer-controlled release PR branches may trigger expensive
     # candidate builds; write permissions are reserved for the tag job.
-    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder') && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder' || github.head_ref == 'maintenance/fedora-image-retention') && github.event.pull_request.head.repo.full_name == github.repository))
     outputs:
       version: ${{ steps.release_version.outputs.version }}
     runs-on: ubuntu-24.04
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Install signed checkout prerequisites
         run: >-
@@ -123,7 +129,7 @@ jobs:
 
   reuse:
     name: Release REUSE compliance
-    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder') && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder' || github.head_ref == 'maintenance/fedora-image-retention') && github.event.pull_request.head.repo.full_name == github.repository))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -132,20 +138,20 @@ jobs:
       - uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5 # v6
 
   ostree:
-    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder') && github.event.pull_request.head.repo.full_name == github.repository))
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder' || github.head_ref == 'maintenance/fedora-image-retention') && github.event.pull_request.head.repo.full_name == github.repository))
     uses: ./.github/workflows/ostree-ci.yml
     permissions:
       contents: read
 
   flatpak:
-    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder') && github.event.pull_request.head.repo.full_name == github.repository)) && needs.ostree.result == 'success'
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder' || github.head_ref == 'maintenance/fedora-image-retention') && github.event.pull_request.head.repo.full_name == github.repository)) && needs.ostree.result == 'success'
     name: Production Flatpak (${{ matrix.variant.arch }})
-    needs: [source-check, reuse, ostree]
+    needs: [fedora-image, source-check, reuse, ostree]
     runs-on: ${{ matrix.variant.runner }}
     timeout-minutes: 45
     container:
       # Same official immutable Fedora image as native and RPM construction.
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
       options: --privileged
     strategy:
       fail-fast: false
