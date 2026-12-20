@@ -233,7 +233,7 @@ impl GuideSourceRegistry {
         ) {
             Ok(_) => self.get(&id),
             Err(rusqlite::Error::SqliteFailure(e, _))
-                if e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+                if e.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
             {
                 Err(RegistryError::AlreadyExists)
             }
@@ -351,7 +351,7 @@ impl GuideSourceRegistry {
             )
             .map_err(|e| match e {
                 rusqlite::Error::SqliteFailure(ref detail, _)
-                    if detail.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
+                    if detail.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE =>
                 {
                     RegistryError::AlreadyExists
                 }

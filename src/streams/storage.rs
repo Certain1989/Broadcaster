@@ -61,8 +61,8 @@ pub type StorageResult<T> = Result<T, StorageError>;
 
 pub(crate) fn map_sql(err: rusqlite::Error) -> StorageError {
     if let rusqlite::Error::SqliteFailure(code, _) = &err {
-        if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
-            || code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
+        if code.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE
+            || code.extended_code.get() == rusqlite::ffi::SQLITE_CONSTRAINT_PRIMARYKEY
         {
             return StorageError::AlreadyExists;
         }
