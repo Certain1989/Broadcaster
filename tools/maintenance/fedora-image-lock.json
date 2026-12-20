@@ -65,8 +65,9 @@
     },
     "publication": {
       "verified_at": "2026-12-19T23:54:19Z",
-      "receipt": "sha256:a2ff74f540c29e9b550f3ef5d0a3ae8f017a9d1440b22a935d50c77c308b1628",
-      "sources": "sha256:8bdb00bd33ae102d884a7e32d9d8277d7edddd70c4916b56a5866caa2f42b2a7"
+      "receipt": "sha256:4b4ee032f3a5d0c1abb6e7b68ef8ae6afdbae0ed5594c0f6e3164728fdd364f3",
+      "sources": "sha256:8bdb00bd33ae102d884a7e32d9d8277d7edddd70c4916b56a5866caa2f42b2a7",
+      "source_artifact": "ghcr.io/certain1989/broadcaster-ci-fedora@sha256:eb2a0598934416223d4c91eb644e1348ce854f7469d93080bfb52e777216992f"
     }
   },
   "release": 45,

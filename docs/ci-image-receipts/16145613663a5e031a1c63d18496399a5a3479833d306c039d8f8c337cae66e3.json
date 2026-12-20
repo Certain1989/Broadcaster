@@ -17,5 +17,6 @@
       "child": "sha256:0496023097b9b9ea2a8e627d3b4d08efd1c53e6783628e714edcd5159c4026b5",
       "run": "https://github.com/Certain1989/Broadcaster/actions/runs/50556237382/job/155996163041"
     }
-  }
+  },
+  "source_artifact": "ghcr.io/certain1989/broadcaster-ci-fedora@sha256:eb2a0598934416223d4c91eb644e1348ce854f7469d93080bfb52e777216992f"
 }

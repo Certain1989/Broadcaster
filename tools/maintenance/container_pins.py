@@ -101,16 +101,21 @@ def verify_publication(root, entry):
     # These are reviewed evidence references, not signatures or automatic legal
     # clearance. Admission requires the actual receipts and native cold pulls.
     publication = entry["publication"]
-    exact_keys(publication, ("verified_at", "receipt", "sources"), "publication")
+    exact_keys(publication, ("verified_at", "receipt", "sources", "source_artifact"), "publication")
     parse_date(publication["verified_at"])
     index = entry["index"]
+    artifact = publication["source_artifact"]
+    require(isinstance(artifact, str) and artifact.startswith(MIRROR + "@")
+            and valid_digest(artifact.removeprefix(MIRROR + "@")) and artifact != entry["execution"],
+            "Invalid retained source artifact reference")
     receipt = checked_file(receipt_path(root, index, ".json"), publication["receipt"])
     exact_keys(receipt, ("index", "origin", "acquisition", "execution", "verified_at", "copy_tool",
-                         "provenance", "redistribution", "sources", "cold_pulls"), "receipt")
+                         "provenance", "redistribution", "sources", "source_artifact", "cold_pulls"), "receipt")
     for key in ("index", "origin", "acquisition", "execution"):
         require(receipt[key] == entry[key], f"Receipt {key} mismatch")
     require(receipt["verified_at"] == publication["verified_at"] and receipt["sources"] == publication["sources"],
             "Receipt timestamp/source mismatch")
+    require(receipt["source_artifact"] == artifact, "Receipt source artifact mismatch")
     for key in ("copy_tool", "provenance", "redistribution"):
         require(isinstance(receipt[key], str) and 1 <= len(receipt[key].strip()) <= 2000,
                 "Missing reviewable publication evidence")
@@ -188,8 +193,14 @@ def read_lock(root, *, qualified=True):
 
 
 def retained_refs(lock):
-    return {entry["execution"] for key in ("current", "rollback", "candidate")
-            if (entry := lock[key]) is not None}
+    refs = set()
+    for role in ("current", "rollback", "candidate"):
+        entry = lock[role]
+        if entry is not None:
+            refs.add(entry["execution"])
+            if entry["publication"] is not None:
+                refs.add(entry["publication"]["source_artifact"])
+    return refs
 
 
 def retirement_check(lock, ref):
@@ -244,6 +255,16 @@ def validate_workflows(root):
         require("fedora-image" in jobs, "Missing image resolver: " + name)
         resolve = jobs["fedora-image"]
         required_resolver = f"    uses: {RESOLVER_WORKFLOW}\n    permissions:\n      contents: read\n"
+        if name == "release.yaml":
+            release_guard = (
+                "    if: github.repository == 'Certain1989/Broadcaster' && "
+                "((github.event_name == 'push' && github.ref_type == 'tag') || "
+                "(github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || "
+                "github.head_ref == 'maintenance/refresh-flatpak-builder' || "
+                "github.head_ref == 'maintenance/fedora-image-retention') && "
+                "github.event.pull_request.head.repo.full_name == github.repository))\n"
+            )
+            required_resolver = release_guard + required_resolver
         if name in ("rustsec-weekly.yml", "container-pins.yml"):
             required_resolver += "    with:\n      checkout-pr-head: true\n"
         require(resolve == required_resolver, "Invalid resolver call/override: " + name)
@@ -359,6 +380,21 @@ def verify_retained(entry, lookup):
     return entry["execution"]
 
 
+def verify_retained_source(entry, lookup):
+    ref = entry["publication"]["source_artifact"]
+    expected = ref.removeprefix(MIRROR + "@")
+    digest, _, manifest = lookup(MIRROR, expected)
+    require(digest == expected and isinstance(manifest, dict)
+            and manifest.get("schemaVersion") == 2 and manifest.get("mediaType") in MANIFEST_TYPES,
+            "Retained source artifact differs from lock")
+    descriptor_from_registry(manifest.get("config"))
+    layers = manifest.get("layers")
+    require(isinstance(layers, list) and 1 <= len(layers) <= 64,
+            "Invalid retained source artifact layers")
+    for layer in layers:
+        descriptor_from_registry(layer)
+
+
 def resolve(root, lookup=None):
     lock = read_lock(root)
     validate_workflows(root)
@@ -397,9 +433,10 @@ def check(root, lookup=None):
             entry = lock[role]
             if entry is not None and (role != "candidate" or entry["publication"] is not None):
                 verify_retained(entry, lookup)
-                print(f"Retained {role} manifests match lock: {entry['execution']}")
+                verify_retained_source(entry, lookup)
+                print(f"Retained {role} image and source manifests match lock: {entry['execution']}")
         results.append(observation("flatpak-builder-image", "CI builder image or lifecycle check failed", failed,
-                                   "Retained image and lifecycle check; no automatic pin change."))
+                                   "Retained image, corresponding source and lifecycle check; no automatic pin change."))
     except (OSError, ValueError, TypeError, KeyError) as exc:
         failed = True
         results.append(observation("flatpak-builder-image", "CI builder image or lifecycle check failed", True,

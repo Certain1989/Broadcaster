@@ -31,6 +31,7 @@ concurrency:
 
 jobs:
   fedora-image:
+    if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'push' && github.ref_type == 'tag') || (github.event_name == 'pull_request' && (startsWith(github.head_ref, 'release/') || github.head_ref == 'maintenance/refresh-flatpak-builder' || github.head_ref == 'maintenance/fedora-image-retention') && github.event.pull_request.head.repo.full_name == github.repository))
     uses: ./.github/workflows/fedora-image.yml
     permissions:
       contents: read

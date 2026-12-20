@@ -120,7 +120,7 @@ The latter records each exact source RPM filename, SHA-256, durable HTTPS URL
 and reviewed source disposition. The former records index, origin, acquisition,
 execution, UTC verification time, exact copy-tool version, provenance and
 redistribution evidence, source inventory digest, and both cold-pull child
-digests and CI job URLs. The lock binds both files by SHA-256. See
+digests and CI job URLs. The lock binds both files by SHA-256 and records the corresponding source artifact by immutable GHCR digest. Daily monitoring checks the retained source manifest alongside its image. See
 `verify_publication` in `container_pins.py` for the strict schema.
 Receipt structure and matching hashes do not replace independent examination
 of actual evidence.
@@ -146,6 +146,11 @@ preserved from the image, and a per-package SHA-256 manifest. The source
 distribution follows the retained image. Keep the matching source artifact
 available for as long as the image is distributed.
 
+When the initial retention PR is settled, remove the temporary publisher and
+cold-pull branches while preserving their run receipts. Remove the retention
+branch from the release validation allowlist in a separate follow-up after
+its production package validation is complete.
+
 ## Promotion, refresh and bounded storage
 
 Review upstream drift and signed package/security monitoring periodically
@@ -167,8 +172,8 @@ separately. A routine refresh changes the lock and receipts, not every workflow.
   replacement qualifies and integration is accepted.
 - Before a planned retirement, compare the live package version inventory,
   active branches/runs and protected references. `python3 tools/maintenance/container_pins.py retirement-check --ref "$REF"`
-  refuses wrong packages, mutable references and any current, rollback or candidate
-  digest. Passing the exclusion check is **not** deletion authorization. Delete
+  refuses wrong packages, mutable references and any image or corresponding
+  source digest protected by the current, rollback or candidate entry. Passing the exclusion check is **not** deletion authorization. Delete
   only the specific independently checked, owner-approved retired version
   (no automated deletion). Source and provenance receipts remain recoverable.
   Historical commits whose images are intentionally retired need not run forever.
