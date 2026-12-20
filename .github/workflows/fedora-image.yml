@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Broadcaster contributors
+# SPDX-License-Identifier: CC0-1.0
+name: Resolve retained Fedora CI image
+
+on:
+  workflow_call:
+    inputs:
+      checkout-pr-head:
+        description: Use the exact PR head for read-only maintenance observations
+        type: boolean
+        default: false
+    outputs:
+      image:
+        description: Verified immutable retained image reference
+        value: ${{ jobs.resolve.outputs.image }}
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      image: ${{ steps.pin.outputs.image }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.checkout-pr-head && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Validate retained image lock and exact registry manifests
+        id: pin
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(python3 tools/maintenance/container_pins.py resolve)
+          [[ "$image" =~ ^ghcr\.io/certain1989/broadcaster-ci-fedora@sha256:[0-9a-f]{64}$ ]]
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"

@@ -9,6 +9,10 @@ permissions:
   contents: read
 
 jobs:
+  fedora-image:
+    uses: ./.github/workflows/fedora-image.yml
+    permissions:
+      contents: read
   source:
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -191,7 +195,7 @@ jobs:
           retention-days: 7
 
   fedora:
-    needs: source
+    needs: [fedora-image, source]
     strategy:
       fail-fast: false
       matrix:
@@ -203,7 +207,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Inspect signed stable package and source recipe availability
         shell: bash
@@ -391,7 +395,7 @@ jobs:
           retention-days: 7
 
   abi:
-    needs: fedora
+    needs: [fedora-image, fedora]
     strategy:
       fail-fast: false
       matrix:
@@ -403,7 +407,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 12
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

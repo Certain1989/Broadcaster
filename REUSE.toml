@@ -72,3 +72,9 @@ path = "src/streams/migrations/001_initial.sql"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Broadcaster contributors"
 SPDX-License-Identifier = "GPL-3.0-or-later"
+
+[[annotations]]
+path = ["tools/maintenance/fedora-image-lock.json", "docs/ci-image-receipts/*.json"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Broadcaster contributors"
+SPDX-License-Identifier = "CC0-1.0"

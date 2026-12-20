@@ -35,14 +35,19 @@ permissions:
   contents: read
 
 jobs:
+  fedora-image:
+    uses: ./.github/workflows/fedora-image.yml
+    permissions:
+      contents: read
   rust:
+    needs: fedora-image
     name: "Rust (fmt, clippy)"
     timeout-minutes: 100
     env:
       BROADCASTER_NATIVE_CASE_TIMEOUT_SECONDS: "900"
     runs-on: ubuntu-24.04
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Install signed checkout prerequisites
         run: >-
@@ -740,13 +745,14 @@ jobs:
   # Each Actions job has its own Xvfb, temporary GSettings and SQLite fixtures;
   # preserve all positive tests and marker-checked negative controls.
   native-guide_mapping:
+    needs: fedora-image
     name: "NATIVE_FOCUS native GUIDE_MAPPING cards, mapping and facets"
     timeout-minutes: 90
     env:
       BROADCASTER_NATIVE_CASE_TIMEOUT_SECONDS: "900"
     runs-on: ubuntu-24.04
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Install signed checkout prerequisites
         run: >-
@@ -953,13 +959,14 @@ jobs:
 
 
   native-integrated:
+    needs: fedora-image
     name: "NATIVE_FOCUS native integrated keyboard, managers and scale"
     timeout-minutes: 90
     env:
       BROADCASTER_NATIVE_CASE_TIMEOUT_SECONDS: "900"
     runs-on: ubuntu-24.04
     container:
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
     steps:
       - name: Install signed checkout prerequisites
         run: >-
@@ -1094,13 +1101,13 @@ jobs:
       contents: read
 
   flatpak:
-    needs: ostree
+    needs: [fedora-image, ostree]
     if: github.repository == 'Certain1989/Broadcaster' && ((github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && github.ref_type == 'branch')) && needs.ostree.result == 'success'
     name: "Flatpak"
     timeout-minutes: 45
     container:
       # Same official immutable Fedora image as native and RPM construction.
-      image: quay.io/fedora/fedora:45@sha256:b571f8318700a0331728b1fa24514db4dc9239f026ecf6408a89d29fdcf67bfa
+      image: ${{ needs.fedora-image.outputs.image }}
       options: --privileged
     strategy:
       matrix:
