@@ -512,6 +512,34 @@ mod tests {
     }
 
     #[test]
+    fn a_cancelled_import_keeps_the_previous_guide() {
+        let fixture = Fixture::new();
+        let first = guide(&[("a", "A")], &[("a", 1, "First", "text")]);
+        fixture.import(first.as_bytes(), 1).unwrap();
+        let before = fixture.rows();
+        let cancelled = AtomicBool::new(false);
+        let next = guide(&[("a", "A")], &[("a", 2, "Second", "text")]);
+        let result = import_xmltv_staged(
+            &mut fixture.store.connect().unwrap(),
+            &fixture.dir.join("cancelled.part"),
+            BufReader::new(Halfway {
+                bytes: Cursor::new(next.into_bytes()),
+                check: Some(|| cancelled.store(true, Ordering::Release)),
+            }),
+            "source",
+            2,
+            2,
+            false,
+            ImportChecks {
+                cancelled: &cancelled,
+                headroom: None,
+            },
+        );
+        assert_eq!(result, Err(EpgError::Cancelled));
+        assert_eq!(fixture.rows(), before);
+    }
+
+    #[test]
     fn a_full_disk_while_saving_keeps_the_previous_guide() {
         let fixture = Fixture::new();
         let first = guide(&[("a", "A")], &[("a", 1, "First", "text")]);
