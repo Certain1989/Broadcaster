@@ -35,14 +35,20 @@ impl Budget {
         }
     }
 
-    fn check(&self, database: &str, checks: &ImportChecks<'_>) -> Result<(), EpgError> {
+    /// `growth` is what a commit can still add to the files.
+    fn check(
+        &self,
+        database: &str,
+        growth: u64,
+        checks: &ImportChecks<'_>,
+    ) -> Result<(), EpgError> {
         if checks.cancelled.load(Ordering::Acquire) {
             return Err(EpgError::Cancelled);
         }
         if Instant::now() >= self.deadline {
             return Err(EpgError::Capacity(LimitKind::Duration));
         }
-        if database_and_wal_bytes(database) > self.database_bytes {
+        if database_and_wal_bytes(database).saturating_add(growth) > self.database_bytes {
             return Err(EpgError::Capacity(LimitKind::Database));
         }
         if checks.headroom.is_some_and(|guard| !guard.active()) {
@@ -207,7 +213,7 @@ fn publish_attached(
             |r| r.get(0),
         )
         .map_err(storage_error)?;
-    let within_budget = || budget.check(&database, checks);
+    let within_budget = || budget.check(&database, 0, checks);
     within_budget()?;
     conn.execute_batch(&format!(
         "PRAGMA stage.synchronous=OFF; PRAGMA main.cache_size=-{PUBLISH_CACHE_KIB};
@@ -271,10 +277,41 @@ fn publish_attached(
     )
     .map_err(storage_error)?;
     // Write the changes to the database or to its WAL now. Then the final check
-    // measures what the commit will leave behind, and can still undo all of it.
+    // knows what the commit will leave behind, and can still undo all of it. The
+    // deadline ends here as well: a commit that has started is not interrupted.
     tx.cache_flush().map_err(storage_error)?;
-    within_budget()?;
+    budget.check(&database, commit_growth(&tx, &database)?, checks)?;
     tx.commit().map_err(storage_error)
+}
+
+/// The most that the commit can add to the database and its WAL after all other
+/// changed pages have been written.
+fn commit_growth(conn: &Connection, database: &str) -> Result<u64, EpgError> {
+    let (pages, page_size): (i64, i64) = conn
+        .query_row(
+            "SELECT page_count,page_size FROM pragma_page_count('main'),pragma_page_size('main')",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(storage_error)?;
+    let journal: String = conn
+        .query_row("PRAGMA main.journal_mode", [], |r| r.get(0))
+        .map_err(storage_error)?;
+    let page_size = u64::try_from(page_size).map_err(|_| EpgError::Storage)?;
+    let content = u64::try_from(pages)
+        .map_err(|_| EpgError::Storage)?
+        .saturating_mul(page_size);
+    // The database file grows to its full content, in WAL mode through the
+    // checkpoint after the commit, which does not shorten the WAL.
+    let file = fs::metadata(database).map_or(0, |file| file.len());
+    let mut growth = content.saturating_sub(file);
+    if journal == "wal" {
+        // The first page is in use during the whole transaction, so the flush
+        // leaves it out. The commit adds it, and repeats it until the end of the
+        // disk sector, which SQLite limits to 64 KiB. Each frame has a header.
+        growth = growth.saturating_add(2 * (page_size + 24) + 64 * 1024);
+    }
+    Ok(growth)
 }
 
 #[cfg(test)]
@@ -576,7 +613,11 @@ mod tests {
     }
 
     /// Publishes a prepared guide with 2,000 programmes under other limits.
-    fn publish_with(fixture: &Fixture, conn: &mut Connection, budget: &Budget) -> EpgError {
+    fn publish_with(
+        fixture: &Fixture,
+        conn: &mut Connection,
+        budget: &Budget,
+    ) -> Result<(), EpgError> {
         let titles: Vec<_> = (0..2000).map(|i| format!("Title {i}")).collect();
         let entries: Vec<_> = titles
             .iter()
@@ -601,7 +642,7 @@ mod tests {
         };
         let result = publish(conn, &prepared, "source", 2, 2, &checks, budget);
         let _ = fs::remove_file(prepared);
-        result.unwrap_err()
+        result
     }
 
     #[test]
@@ -629,7 +670,7 @@ mod tests {
             };
             assert_eq!(
                 publish_with(&fixture, &mut conn, &late),
-                EpgError::Capacity(LimitKind::Duration)
+                Err(EpgError::Capacity(LimitKind::Duration))
             );
             // Too large before the change, and only because of the change.
             for database_bytes in [used - 1, used + 50_000] {
@@ -639,7 +680,7 @@ mod tests {
                 };
                 assert_eq!(
                     publish_with(&fixture, &mut conn, &small),
-                    EpgError::Capacity(LimitKind::Database),
+                    Err(EpgError::Capacity(LimitKind::Database)),
                     "{journal_mode}"
                 );
                 assert_eq!(fixture.rows(), before);
@@ -658,7 +699,7 @@ mod tests {
                 };
                 assert_eq!(
                     publish_with(&fixture, &mut conn, &small),
-                    EpgError::Capacity(LimitKind::Database)
+                    Err(EpgError::Capacity(LimitKind::Database))
                 );
                 assert_eq!(fixture.rows(), before);
             }
@@ -666,6 +707,52 @@ mod tests {
                 .query_row("PRAGMA integrity_check", [], |r| r.get(0))
                 .unwrap();
             assert_eq!(intact, "ok");
+        }
+    }
+
+    /// The files must respect the limit after the commit, not only before it.
+    #[test]
+    fn a_saved_guide_never_exceeds_the_size_limit() {
+        for (journal_mode, checkpoint) in [("delete", 0), ("wal", 0), ("wal", 1), ("wal", 1000)] {
+            let publish_within = |limit: Option<u64>| {
+                let fixture = Fixture::new();
+                let first = guide(&[("a", "A")], &[("a", 1, "First", "text")]);
+                fixture.import(first.as_bytes(), 1).unwrap();
+                let before = fixture.rows();
+                let mut conn = fixture.store.connect().unwrap();
+                for pragma in [
+                    format!("PRAGMA journal_mode={journal_mode}"),
+                    format!("PRAGMA wal_autocheckpoint={checkpoint}"),
+                ] {
+                    conn.query_row(&pragma, [], |_| Ok(())).unwrap();
+                }
+                let mut budget = Budget::starting_now();
+                if let Some(limit) = limit {
+                    budget.database_bytes = limit;
+                }
+                let result = publish_with(&fixture, &mut conn, &budget);
+                let size = database_and_wal_bytes(fixture.store.database_path().to_str().unwrap());
+                if result.is_err() {
+                    assert_eq!(result, Err(EpgError::Capacity(LimitKind::Database)));
+                    assert_eq!(fixture.rows(), before);
+                }
+                (result.is_ok(), size)
+            };
+            let (saved, size) = publish_within(None);
+            assert!(saved);
+            // The last bytes before the needed size are where the flushed files
+            // still fit and the committed ones do not.
+            for missing in [1, 32, 4096, 4120, 4121, 8240] {
+                assert!(
+                    !publish_within(Some(size - missing)).0,
+                    "{journal_mode} {checkpoint} {missing}"
+                );
+            }
+            // Room for the reserve, and for a WAL that is copied into the
+            // database only later.
+            let limit = 2 * size + 80_000;
+            let (saved, size) = publish_within(Some(limit));
+            assert!(saved && size <= limit, "{journal_mode} {checkpoint}");
         }
     }
 

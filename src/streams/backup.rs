@@ -900,26 +900,32 @@ fn replace_damaged(
         fs::rename(candidate, database).map_err(|_| StorageError::StorageFailure)?;
         sync(parent)?;
     }
-    let Some(original) = optional_state(kept)? else {
-        return Ok(());
+    // Also checks its sidecars before the first change below.
+    let original = match optional_state(kept)? {
+        Some(_) => recovery_files(kept)?.0,
+        None => return Ok(()),
     };
-    let current = optional_state(database)?;
-    let replaced = current.is_none_or(|current| !original.is_same_file(&current));
-    // A temporary failure is an error here, and the next start tries again.
-    if replaced && current.is_some() && !storage::is_unusable(database)? {
-        return Ok(());
-    }
-    // Nothing usable was restored. Return to the original files.
-    if replaced {
-        // These belong to the file that is about to be replaced.
-        for suffix in SIDECARS {
-            let path = sidecar(database, suffix);
-            if optional_state(&path)?.is_some() {
-                fs::remove_file(path).map_err(|_| StorageError::StorageFailure)?;
+    match optional_state(database)? {
+        // The original file is still in place.
+        Some(current) if original.is_same_file(&current) => {}
+        // The restored backup, or a working database that the user put there.
+        // A temporary failure is an error, and the next start tries again.
+        Some(_) if !storage::is_unusable(database)? => return Ok(()),
+        // Nothing proves where this file comes from. Being of no use for
+        // Broadcaster does not make it worthless, so every file stays.
+        Some(_) => return Err(StorageError::SnapshotMismatch),
+        None => {
+            for suffix in SIDECARS {
+                if optional_state(&sidecar(database, suffix))?.is_some() {
+                    return Err(StorageError::SnapshotMismatch);
+                }
             }
+            // Unlike a rename, this can never replace a file.
+            fs::hard_link(kept, database).map_err(|_| StorageError::StorageFailure)?;
+            sync(parent)?;
         }
-        rollback(kept, database)?;
     }
+    // Nothing was restored. Return to the original files.
     move_sidecars(kept, database)?;
     fs::remove_file(kept).map_err(|_| StorageError::StorageFailure)?;
     sync(parent)
@@ -1626,7 +1632,7 @@ mod tests {
             assert!(!request.recovery.exists() && !sandbox.0.join(REQUEST).exists());
         }
 
-        // The restored file itself turns out to be unusable.
+        // The original file is only left under the name of the recovery copy.
         let sandbox = Sandbox::new();
         let storage = sandbox.storage();
         let (original, backup) = damaged(&sandbox, |bytes| bytes[..100].fill(0x55));
@@ -1634,11 +1640,72 @@ mod tests {
         let request = read_request(&sandbox.0).unwrap().unwrap();
         fs::rename(storage.database_path(), &request.recovery).unwrap();
         fs::remove_file(&request.candidate).unwrap();
-        write_private(storage.database_path(), &[0x55; 5000]);
-        write_private(&sidecar(storage.database_path(), "-wal"), b"foreign");
+        let wal = sidecar(storage.database_path(), "-wal");
+        write_private(&wal, b"unknown");
+        let before = files(&sandbox);
+        assert!(apply_pending(storage.database_path()).is_err());
+        assert_eq!(files(&sandbox), before);
+        fs::remove_file(wal).unwrap();
         apply_pending(storage.database_path()).unwrap();
         assert_eq!(fs::read(storage.database_path()).unwrap(), original);
-        assert!(!sidecar(storage.database_path(), "-wal").exists());
+        assert!(!request.recovery.exists() && !sandbox.0.join(REQUEST).exists());
+    }
+
+    /// The replacement was interrupted, its backup is gone, and another file has
+    /// taken the place of the database while Broadcaster was not running.
+    #[test]
+    fn another_file_in_place_of_the_database_is_never_overwritten() {
+        let contents: [(&str, bool); 4] = [
+            ("PRAGMA application_id=1234", false),
+            ("PRAGMA user_version=99", false),
+            ("DROP TABLE iptv_view_preferences", false),
+            // A working database is accepted, and the damaged one is kept.
+            ("", true),
+        ];
+        for (change, accepted) in contents {
+            for candidate_is_broken in [false, true] {
+                for step in 1..=2 {
+                    let sandbox = Sandbox::new();
+                    let storage = sandbox.storage();
+                    let (original, backup) = damaged(&sandbox, |bytes| bytes[..100].fill(0x55));
+                    confirm_import(&storage, prepare_import(&storage, &backup).unwrap()).unwrap();
+                    let request = read_request(&sandbox.0).unwrap().unwrap();
+                    let mut calls = 0;
+                    let _ = apply_pending_with_sync(storage.database_path(), |_| {
+                        calls += 1;
+                        if calls == step {
+                            Err(StorageError::StorageFailure)
+                        } else {
+                            Ok(())
+                        }
+                    });
+                    assert!(request.recovery.exists());
+                    if candidate_is_broken {
+                        fs::write(&request.candidate, b"broken").unwrap();
+                    } else {
+                        fs::remove_file(&request.candidate).unwrap();
+                    }
+                    let other = Storage::at(sandbox.0.join("other.sqlite3"));
+                    other.initialize().unwrap();
+                    seed(&other, "personal");
+                    other.connect().unwrap().execute_batch(change).unwrap();
+                    fs::rename(other.database_path(), storage.database_path()).unwrap();
+                    if !accepted {
+                        write_private(&sidecar(storage.database_path(), "-shm"), b"theirs");
+                    }
+
+                    let before = files(&sandbox);
+                    let result = apply_pending(storage.database_path());
+                    assert_eq!(result.is_ok(), accepted, "{change}");
+                    if accepted {
+                        assert_eq!(source_name(&storage), "personal");
+                        assert_eq!(fs::read(&request.recovery).unwrap(), original);
+                    } else {
+                        assert_eq!(files(&sandbox), before, "{change}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

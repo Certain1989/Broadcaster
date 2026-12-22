@@ -203,8 +203,9 @@ struct LogoState {
     textures: HashMap<String, gtk::gdk::Texture>,
     lru: std::collections::VecDeque<String>,
     pending: HashSet<String>,
-    // Logos of bound rows that found every download slot taken.
-    waiting: std::collections::VecDeque<String>,
+    // Bound rows that found every download slot taken, with their logo. A row is
+    // in here at most once and leaves when it is unbound.
+    waiting: std::collections::VecDeque<(usize, String)>,
     // Avoid repeatedly downloading invalid/offline images during row recycling.
     failed: HashMap<String, std::time::Instant>,
     pixels: u64,
@@ -215,7 +216,8 @@ impl LogoState {
 
     /// Whether the caller must load this logo now. Without a free slot it waits
     /// for `next_waiting`, because a bound row does not ask a second time.
-    fn admit(&mut self, url: &str) -> bool {
+    fn admit(&mut self, row: usize, url: &str) -> bool {
+        self.unbind(row);
         if self.textures.contains_key(url)
             || self.pending.contains(url)
             || self
@@ -226,9 +228,7 @@ impl LogoState {
             return false;
         }
         if self.pending.len() >= Self::MAX_PENDING {
-            if !self.waiting.iter().any(|waiting| waiting == url) {
-                self.waiting.push_back(url.to_owned());
-            }
+            self.waiting.push_back((row, url.to_owned()));
             return false;
         }
         self.failed.remove(url);
@@ -236,25 +236,25 @@ impl LogoState {
         true
     }
 
-    /// Rows that were recycled no longer need their logo. Without this, scrolling
-    /// during slow downloads would let the queue grow with every page.
-    fn forget_unbound(&mut self, is_bound: impl Fn(&str) -> bool) {
-        self.waiting.retain(|url| is_bound(url));
+    /// A recycled row no longer needs its logo. Without this, scrolling during
+    /// slow downloads would let the queue grow with every page.
+    fn unbind(&mut self, row: usize) {
+        self.waiting.retain(|(waiting, _)| *waiting != row);
     }
 
     /// The next logo to load after another one has finished. `bound` holds the
     /// logos of the current rows and whether their row is on the screen. Every
     /// logo leaves the queue once, so completed downloads cannot cascade.
     fn next_waiting(&mut self, bound: &HashMap<String, bool>) -> Option<String> {
-        self.forget_unbound(|url| bound.contains_key(url));
+        self.waiting.retain(|(_, url)| bound.contains_key(url));
         while !self.waiting.is_empty() && self.pending.len() < Self::MAX_PENDING {
             let index = self
                 .waiting
                 .iter()
-                .position(|url| bound[url])
+                .position(|(_, url)| bound[url])
                 .unwrap_or_default();
-            let url = self.waiting.remove(index)?;
-            if self.admit(&url) {
+            let (row, url) = self.waiting.remove(index)?;
+            if self.admit(row, &url) {
                 return Some(url);
             }
         }
@@ -293,10 +293,14 @@ mod logo_queue_tests {
     fn every_bound_logo_is_loaded_once_and_visible_rows_go_first() {
         let url = |i: usize| format!("https://example.invalid/{i}.png");
         let mut state = LogoState::default();
-        let mut loading: Vec<String> = (0..100).map(url).filter(|logo| state.admit(logo)).collect();
+        let mut loading: Vec<String> = (0..100)
+            .filter(|&row| state.admit(row, &url(row)))
+            .map(url)
+            .collect();
         assert_eq!(loading.len(), LogoState::MAX_PENDING);
         // Asking again while waiting does not queue a second download.
-        assert!(!state.admit(&url(99)));
+        assert!(!state.admit(99, &url(99)));
+        assert_eq!(state.waiting.len(), 100 - LogoState::MAX_PENDING);
 
         // Rows 0 to 9 were recycled, rows 80 to 89 are on the screen.
         let bound: HashMap<_, _> = (10..100).map(|i| (url(i), (80..90).contains(&i))).collect();
@@ -319,16 +323,28 @@ mod logo_queue_tests {
     fn logos_of_recycled_rows_leave_the_queue_while_downloads_hang() {
         let url = |i: usize| format!("https://example.invalid/{i}.png");
         let mut state = LogoState::default();
-        for first in (0..10_000).step_by(20) {
-            for logo in (first..first + 20).map(url) {
-                state.admit(&logo);
-            }
-            let page: HashSet<_> = (first..first + 20).map(url).collect();
-            state.forget_unbound(|logo| page.contains(logo));
+        // GTK shows 10,000 channels with 20 row widgets.
+        for channel in 0..10_000 {
+            let row = channel % 20;
+            state.unbind(row);
+            state.admit(row, &url(channel));
             assert!(state.waiting.len() <= 20);
         }
         assert_eq!(state.pending.len(), LogoState::MAX_PENDING);
-        assert_eq!(state.waiting.back(), Some(&url(9_999)));
+        let waiting: Vec<_> = state.waiting.iter().map(|(_, url)| url.clone()).collect();
+        assert_eq!(waiting, (9_980..10_000).map(url).collect::<Vec<_>>());
+        // Rows that leave without a new channel do not stay behind.
+        for row in 0..20 {
+            state.unbind(row);
+        }
+        assert!(state.waiting.is_empty());
+        // Two rows with the same logo wait for one download.
+        state.admit(1, &url(10_000));
+        state.admit(2, &url(10_000));
+        state.pending.clear();
+        let bound = HashMap::from([(url(10_000), true)]);
+        assert_eq!(state.next_waiting(&bound), Some(url(10_000)));
+        assert_eq!(state.next_waiting(&bound), None);
     }
 }
 
@@ -1567,14 +1583,14 @@ impl TvStreamsView {
                 if let (Some(view), Some(slot)) = (weak_view.upgrade(), weak_slot.upgrade()) {
                     Self::paint_row(&ui, &slot, view.imp().expanded_id.borrow().as_deref());
                     view.refresh_logo(&slot);
-                    view.request_logo(&slot);
+                    view.request_logo(key, &slot);
                     view.request_epg_for_slot(key, &slot);
                 }
             });
             binding.connection = Some((slot.clone(), handler));
         }
         self.refresh_logo(&slot);
-        self.request_logo(&slot);
+        self.request_logo(key, &slot);
         self.request_page(slot.position());
         self.request_epg_for_slot(key, &slot);
         // The same recycled slot may now hold a different playlist's row.
@@ -1593,6 +1609,7 @@ impl TvStreamsView {
         let Some(item) = item.downcast_ref::<gtk::ListItem>() else {
             return;
         };
+        self.imp().logos.borrow_mut().unbind(item.as_ptr() as usize);
         let mut action_had_focus = false;
         if let Some(binding) = self
             .imp()
@@ -2092,29 +2109,15 @@ impl TvStreamsView {
         }
     }
 
-    fn request_logo(&self, slot: &StreamSlot) {
+    fn request_logo(&self, row: usize, slot: &StreamSlot) {
         let Some(url) = slot.channel().and_then(|channel| channel.logo_url) else {
             return;
         };
         if !super::logo::allowed_url(&url) {
             return;
         }
-        let mut logos = self.imp().logos.borrow_mut();
-        if logos.admit(&url) {
-            drop(logos);
+        if self.imp().logos.borrow_mut().admit(row, &url) {
             self.load_logo(url);
-            return;
-        }
-        // Every row waits for at most one logo.
-        let bindings = self.imp().bindings.borrow();
-        if logos.waiting.len() > bindings.len() {
-            let bound: HashSet<String> = bindings
-                .values()
-                .filter_map(|binding| binding.connection.as_ref())
-                .filter_map(|(slot, _)| slot.channel()?.logo_url)
-                .chain([url])
-                .collect();
-            logos.forget_unbound(|url| bound.contains(url));
         }
     }
 

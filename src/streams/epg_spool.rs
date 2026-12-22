@@ -158,7 +158,8 @@ impl AttemptSpool {
     }
 }
 
-/// SQLite may have used the spool file as a database.
+/// SQLite may have used the spool file as a database. The journal is always
+/// removed first, because only the spool file and its lock identify an attempt.
 fn journal_path(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push("-journal");
@@ -168,9 +169,14 @@ fn journal_path(path: &Path) -> PathBuf {
 impl Drop for AttemptSpool {
     fn drop(&mut self) {
         // Both ordinary successful and failed refreshes leave no spool/lock.
-        let _ = fs::remove_file(&self.path);
-        let _ = fs::remove_file(journal_path(&self.path));
-        let _ = fs::remove_file(&self.lock_path);
+        // Files that cannot be removed now stay complete for a later sweep.
+        let removed = |path: &Path| match fs::remove_file(path) {
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+            Ok(()) => true,
+        };
+        if removed(&journal_path(&self.path)) && removed(&self.path) {
+            let _ = fs::remove_file(&self.lock_path);
+        }
     }
 }
 
@@ -355,13 +361,18 @@ where
         // Keep the opened spool inode pinned until unlink completes: this
         // narrows inode-reuse races without claiming an atomic pathname unlink.
         // Failure to remove the stage leaves the lock marker for a later pass.
-        if unlink(&spool_path).is_ok() {
-            stats.removed += 1;
-            // Its name is derived from the attempt that was just reclaimed.
-            let journal = journal_path(&spool_path);
-            if fs::symlink_metadata(&journal).is_ok_and(|m| m.file_type().is_file()) {
-                let _ = unlink(&journal);
+        let journal = journal_path(&spool_path);
+        let journal_removed = match fs::symlink_metadata(&journal) {
+            Err(error) => error.kind() == io::ErrorKind::NotFound,
+            Ok(m) => {
+                m.file_type().is_file()
+                    && m.uid() == directory.uid()
+                    && m.nlink() == 1
+                    && unlink(&journal).is_ok()
             }
+        };
+        if journal_removed && unlink(&spool_path).is_ok() {
+            stats.removed += 1;
             let _ = unlink(&lock_path);
         }
         drop(spool);
@@ -883,6 +894,54 @@ mod tests {
         assert!(stage.exists());
         assert!(lock.exists());
         assert_eq!(sweep_stale(&dir.0, now).removed, 1);
+    }
+
+    #[test]
+    fn a_leftover_journal_is_removed_before_the_files_that_identify_it() {
+        let deny = |suffix: &'static str| {
+            move |path: &Path| {
+                if path.to_string_lossy().ends_with(suffix) {
+                    Err(io::Error::from(io::ErrorKind::PermissionDenied))
+                } else {
+                    fs::remove_file(path)
+                }
+            }
+        };
+        let dir = PrivateDir::new();
+        let stage = orphan(&dir, true);
+        let journal = journal_path(&stage);
+        let lock = stage.with_extension("lock");
+        fs::write(&journal, b"private").unwrap();
+        // An interruption or a failure at any point leaves a retryable state.
+        let now = SystemTime::now();
+        assert_eq!(
+            sweep_stale_with_ops(&dir.0, now, |_, _| {}, deny("-journal")).removed,
+            0
+        );
+        assert!(journal.exists() && stage.exists() && lock.exists());
+        assert_eq!(
+            sweep_stale_with_ops(&dir.0, now, |_, _| {}, deny(".part")).removed,
+            0
+        );
+        assert!(!journal.exists() && stage.exists() && lock.exists());
+        assert_eq!(sweep_stale(&dir.0, now).removed, 1);
+        assert!(!stage.exists() && !lock.exists());
+
+        // A journal that is a link proves nothing, so nothing is removed.
+        let stage = orphan(&dir, true);
+        let personal = dir.0.join("personal");
+        fs::write(&personal, b"personal").unwrap();
+        symlink(&personal, journal_path(&stage)).unwrap();
+        assert_eq!(sweep_stale(&dir.0, now).removed, 0);
+        assert!(stage.exists() && personal.exists());
+
+        // The attempt itself follows the same order.
+        let path = dir.0.join(format!(".epg-{}.part", uuid::Uuid::new_v4()));
+        let guard = AttemptSpool::new(path.clone()).unwrap();
+        fs::write(&path, b"private").unwrap();
+        fs::create_dir(journal_path(&path)).unwrap();
+        drop(guard);
+        assert!(path.exists() && path.with_extension("lock").exists());
     }
 
     #[test]
