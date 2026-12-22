@@ -290,6 +290,13 @@ mod imp {
                         #[weak(rename_to = slf)]
                         self,
                         move |row: &TvLiveChannelSelectorRow| {
+                            if row.visible() && slf.visible_channels.find(row).is_some() {
+                                return;
+                            }
+                            if !row.visible() && slf.is_last_visible(row) {
+                                slf.keep_last_visible(row);
+                                return;
+                            }
                             slf.remove_row(row);
 
                             if row.visible() {
@@ -321,6 +328,8 @@ mod imp {
 
                                 slf.visible_channels.remove(src_pos);
                                 slf.visible_channels.insert(target_pos, source_row);
+                            } else if !target_visible && slf.is_last_visible(source_row) {
+                                slf.keep_last_visible(source_row);
                             } else {
                                 let target_rows = if target_row.visible() {
                                     source_row.set_visible(true);
@@ -363,6 +372,29 @@ mod imp {
             }
             self.loading.set(false);
         }
+        /// An empty selection means "all channels", so hiding the last channel
+        /// would bring back every hidden one.
+        fn is_last_visible(&self, row: &TvLiveChannelSelectorRow) -> bool {
+            !self.loading.get()
+                && self.visible_channels.n_items() == 1
+                && self.visible_channels.find(row).is_some()
+        }
+
+        fn keep_last_visible(&self, row: &TvLiveChannelSelectorRow) {
+            // The switch is still processing its own change here.
+            let row = row.clone();
+            glib::idle_add_local_once(move || row.set_visible(true));
+            if let Some(dialog) = self
+                .obj()
+                .ancestor(adw::PreferencesDialog::static_type())
+                .and_downcast::<adw::PreferencesDialog>()
+            {
+                dialog.add_toast(adw::Toast::new(&gettextrs::gettext(
+                    "At least one channel must stay visible",
+                )));
+            }
+        }
+
         /// Moves a visible row up or down by `offset` positions.
         fn move_row(&self, row: &TvLiveChannelSelectorRow, offset: i32) {
             let Some(position) = self.visible_channels.find(row) else {

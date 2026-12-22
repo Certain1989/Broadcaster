@@ -193,7 +193,8 @@ jobs:
           trap 'rm -rf "$schema_dir" "$negative_log"' EXIT
           cp data/io.github.Certain1989.Broadcaster.gschema.xml "$schema_dir/"
           glib-compile-schemas "$schema_dir"
-          for case_name in native_source_reorder_640_480 native_source_reorder_1280_800; do
+          for case_name in native_source_reorder_640_480 native_source_reorder_1280_800 \
+            native_recovery_copies_640_480 native_recovery_copies_1280_800; do
             case "$case_name" in
               *_640_480) geometry=640x480 ;;
               *) geometry=1280x800 ;;

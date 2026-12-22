@@ -11,6 +11,8 @@ use quick_xml::{
     events::{BytesStart, Event},
     Reader,
 };
+use regex::Regex;
+use std::sync::LazyLock;
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, BufReader, Cursor, Read},
@@ -749,6 +751,8 @@ pub struct StreamedRows {
     pub conflicting_duplicate_rows: usize,
     /// Otherwise-valid programme elements omitted for C1 in direct title or description.
     pub omitted_c1_programmes: usize,
+    /// Programmes that name a channel which the guide does not declare.
+    pub skipped_unknown_channel: usize,
 }
 
 struct MeasuredRead<R> {
@@ -995,8 +999,22 @@ where
     Ok(())
 }
 
-// Keep the exact same quick-xml event, timestamp, text and DTD semantics as
-// the snapshot parser. Only the validated-row destination differs.
+/// The XMLTV format documents this header line, and common guide tools write it:
+/// `<!DOCTYPE tv SYSTEM "xmltv.dtd">`. It is only recognised, never loaded. An
+/// internal subset could declare entities or defaults and stays refused.
+fn is_plain_doctype(declaration: &str) -> bool {
+    static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
+        let quoted = r#"(?:"[^"<>&%\[\]]*"|'[^'<>&%\[\]]*')"#;
+        Regex::new(&format!(
+            r"^\s*tv(?:\s+(?:SYSTEM\s+{quoted}|PUBLIC\s+{quoted}\s+{quoted}))?\s*$"
+        ))
+        .expect("valid document type pattern")
+    });
+    declaration.len() <= 1024 && PLAIN.is_match(declaration)
+}
+
+// Keep the exact same quick-xml event, timestamp and text semantics as the
+// snapshot parser. The validated-row destination and the plain header differ.
 #[expect(
     clippy::too_many_arguments,
     reason = "streaming XMLTV event parser carries validation context and two row sinks"
@@ -1039,7 +1057,9 @@ where
         truncated_channel_names: 0,
         conflicting_duplicate_rows: 0,
         omitted_c1_programmes: 0,
+        skipped_unknown_channel: 0,
     };
+    let mut seen_doctype = false;
     let mut has_future = false;
     loop {
         if cancel.load(Ordering::Relaxed) {
@@ -1114,7 +1134,13 @@ where
                     }
                 }
             }
-            Event::DocType(_) | Event::PI(_) => return Err(EpgError::InvalidInput),
+            Event::DocType(declaration) => {
+                if seen_doctype || state.seen_root || !is_plain_doctype(declaration.as_ref()) {
+                    return Err(EpgError::InvalidInput);
+                }
+                seen_doctype = true;
+            }
+            Event::PI(_) => return Err(EpgError::InvalidInput),
             Event::Comment(_) => {}
             Event::Eof => break,
         }

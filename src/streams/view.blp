@@ -159,10 +159,20 @@ template $TvStreamsView: Adw.Bin {
           icon-name: "error-symbolic";
           title: _("Could Not Load My Channels");
 
-          child: Gtk.Button {
-            label: _("Retry");
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 12;
             halign: center;
-            action-name: "window.reload";
+
+            Gtk.Button {
+              label: _("Retry");
+              action-name: "window.reload";
+            }
+
+            Gtk.Button restore_button {
+              label: _("Restore a Backup");
+              visible: false;
+            }
           };
         };
       }

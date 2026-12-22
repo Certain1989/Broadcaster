@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Pure, bounded M3U parsing. Never render untrusted playlist values in diagnostics.
-use std::collections::BTreeSet;
-use std::fmt;
+use gettextrs::gettext;
+use std::{borrow::Cow, collections::BTreeSet, fmt};
 
 use reqwest::Url;
 
@@ -28,13 +28,13 @@ pub(crate) enum ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::BodyTooLarge => "playlist body exceeds limit",
-            Self::InvalidUtf8 => "playlist is not valid UTF-8",
-            Self::InvalidOrigin => "playlist origin is not a valid HTTP(S) URL",
-            Self::TooManyCandidates => "playlist contains too many candidate channels",
-            Self::HlsManifest => "HLS manifest is not an IPTV channel catalogue",
-            Self::NoPlayableChannels => "playlist contains no playable HTTP(S) channels",
+        f.write_str(&match self {
+            Self::BodyTooLarge => gettext("playlist body exceeds limit"),
+            Self::InvalidUtf8 => gettext("playlist is not valid UTF-8"),
+            Self::InvalidOrigin => gettext("playlist origin is not a valid HTTP(S) URL"),
+            Self::TooManyCandidates => gettext("playlist contains too many candidate channels"),
+            Self::HlsManifest => gettext("HLS manifest is not an IPTV channel catalogue"),
+            Self::NoPlayableChannels => gettext("playlist contains no playable HTTP(S) channels"),
         })
     }
 }
@@ -52,6 +52,7 @@ pub(crate) enum WarningKind {
     InvalidReferer,
     OversizedLine,
     IncompleteEntry,
+    LegacyEncoding,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,6 +76,15 @@ pub(crate) struct ParsedPlaylist {
     /// Aggregated, bounded and deliberately free of user-controlled text.
     #[allow(dead_code)]
     pub warnings: Vec<ParseWarning>,
+}
+
+impl ParsedPlaylist {
+    /// At least one line was read as Windows-1252, which can only be a guess.
+    pub fn uses_legacy_encoding(&self) -> bool {
+        self.warnings
+            .iter()
+            .any(|warning| warning.kind == WarningKind::LegacyEncoding)
+    }
 }
 
 #[derive(Default)]
@@ -114,6 +124,153 @@ impl Diagnostics {
     }
 }
 
+/// Tags that only a media or master manifest carries. Channel lists may use
+/// other `#EXT-X-` lines, such as session data, as provider metadata.
+fn is_hls_manifest_tag(line: &str) -> bool {
+    const TAGS: &[&str] = &[
+        "VERSION",
+        "TARGETDURATION",
+        "MEDIA-SEQUENCE",
+        "DISCONTINUITY-SEQUENCE",
+        "DISCONTINUITY",
+        "PLAYLIST-TYPE",
+        "ENDLIST",
+        "I-FRAMES-ONLY",
+        "BYTERANGE",
+        "KEY",
+        "MAP",
+        "PART",
+        "PART-INF",
+        "PRELOAD-HINT",
+        "SERVER-CONTROL",
+        "SKIP",
+        "STREAM-INF",
+        "I-FRAME-STREAM-INF",
+        "MEDIA",
+    ];
+    line.strip_prefix("#EXT-X-").is_some_and(|rest| {
+        let name = rest.split(':').next().unwrap_or(rest).trim_end();
+        TAGS.contains(&name)
+    })
+}
+
+/// Older tools write Western European playlists as Windows-1252, which is also
+/// what web standards read for "Latin-1". Lines that are valid UTF-8 are kept, so
+/// one damaged line does not garble the rest. Returns `None` for binary data,
+/// UTF-16 and files that are marked as UTF-8.
+fn decode_legacy(bytes: &[u8], diagnostics: &mut Diagnostics) -> Option<String> {
+    /// Characters for the bytes 0x80 to 0x9F. NUL marks the undefined ones.
+    const HIGH: [char; 32] = [
+        '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0',
+        '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
+    ];
+    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        return None;
+    }
+    if bytes
+        .iter()
+        .any(|b| (*b < b' ' && !matches!(b, b'\t' | b'\n' | b'\r')) || *b == 0x7f)
+    {
+        return None;
+    }
+    let mut text = String::with_capacity(bytes.len() + bytes.len() / 8);
+    // The same line ends as in `parse_playlist`.
+    for line in bytes.split_inclusive(|b| matches!(b, b'\n' | b'\r')) {
+        if let Ok(line) = std::str::from_utf8(line) {
+            text.push_str(line);
+            continue;
+        }
+        diagnostics.warn(WarningKind::LegacyEncoding);
+        for byte in line {
+            text.push(match byte {
+                0x80..=0x9f => match HIGH[usize::from(byte - 0x80)] {
+                    '\0' => return None,
+                    ch => ch,
+                },
+                // The other bytes equal their Unicode code point.
+                _ => char::from(*byte),
+            });
+        }
+    }
+    Some(text)
+}
+
+/// Kodi and similar players accept request headers behind the address, for
+/// example `https://host/live|User-Agent=Name&Referer=https%3A%2F%2Fhost%2F`.
+/// Returns the address alone and the two supported headers. A `|` that does not
+/// introduce such options belongs to the address.
+fn split_link_headers(raw: &str) -> (&str, Option<String>, Option<String>) {
+    const KNOWN: &[&str] = &[
+        "user-agent",
+        "referer",
+        "referrer",
+        "origin",
+        "cookie",
+        "authorization",
+        "accept",
+        "accept-language",
+        "accept-encoding",
+        "connection",
+        "x-forwarded-for",
+        "x-requested-with",
+        "verifypeer",
+        "seekable",
+    ];
+    let Some((address, options)) = raw.split_once('|') else {
+        return (raw, None, None);
+    };
+    let key = |option: &str| option.split_once('=').map(|(key, _)| key.trim().to_owned());
+    let is_one_of = |names: &[&str], key: &str| names.iter().any(|n| key.eq_ignore_ascii_case(n));
+    let keys: Vec<Option<String>> = options.split('&').map(key).collect();
+    // Either the list starts with a well-known option, or it consists only of
+    // options and one of them is a header that is used below.
+    let starts_known = keys[0].as_deref().is_some_and(|key| is_one_of(KNOWN, key));
+    let is_name = |key: &str| {
+        !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    let is_option_list = keys.iter().all(|key| key.as_deref().is_some_and(is_name))
+        && keys
+            .iter()
+            .flatten()
+            .any(|key| is_one_of(&["user-agent", "referer", "referrer"], key));
+    if !starts_known && !is_option_list {
+        return (raw, None, None);
+    }
+    let (mut user_agent, mut referer) = (None, None);
+    for option in options.split('&') {
+        let Some((key, value)) = option.split_once('=') else {
+            continue;
+        };
+        let target = match key.trim().to_ascii_lowercase().as_str() {
+            "user-agent" => &mut user_agent,
+            "referer" | "referrer" => &mut referer,
+            // Other headers are neither stored nor sent.
+            _ => continue,
+        };
+        let value = adw::glib::Uri::unescape_string(value, None::<&str>)
+            .map_or_else(|| value.to_owned(), |value| value.to_string());
+        *target = Some(value);
+    }
+    (address.trim_end(), user_agent, referer)
+}
+
+/// A stored address without the headers behind it, and these headers in the form
+/// that a new import would store.
+pub(super) fn stored_link(raw: &str) -> (&str, Option<String>, Option<String>) {
+    let mut unused = Diagnostics::default();
+    let (address, user_agent, referer) = split_link_headers(raw);
+    (
+        address,
+        user_agent.and_then(|value| bounded_text(&value, 1024, &mut unused)),
+        referer
+            .and_then(|value| bounded_text(&value, MAX_URL_BYTES, &mut unused))
+            .and_then(|value| media_url(&value, None)),
+    )
+}
+
 /// `base_origin=None` means a local M3U file: only absolute HTTP(S) media
 /// addresses are accepted. `Some(final_playlist_url)` allows HTTP(S)-relative
 /// media and logo addresses. The caller must supply the final redirect target.
@@ -128,12 +285,18 @@ pub(crate) fn parse_playlist(
         Some(origin) => Some(validate_base(origin)?),
         None => None,
     };
-    let bytes = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(bytes);
-    let text = std::str::from_utf8(bytes).map_err(|_| ParseError::InvalidUtf8)?;
+    let mut diagnostics = Diagnostics::default();
+    let marked = bytes.strip_prefix(&[0xef, 0xbb, 0xbf]);
+    let text = match std::str::from_utf8(marked.unwrap_or(bytes)) {
+        Ok(text) => Cow::Borrowed(text),
+        Err(_) if marked.is_some() => return Err(ParseError::InvalidUtf8),
+        Err(_) => {
+            Cow::Owned(decode_legacy(bytes, &mut diagnostics).ok_or(ParseError::InvalidUtf8)?)
+        }
+    };
 
     let mut channels = Vec::new();
     let mut candidates = 0usize;
-    let mut diagnostics = Diagnostics::default();
     let mut pending = Metadata::default();
     let mut has_extinf = false;
     let mut group_hint: Option<String> = None;
@@ -141,7 +304,7 @@ pub(crate) fn parse_playlist(
 
     for raw_line in text.split(['\n', '\r']) {
         let line = raw_line.trim();
-        if line.starts_with("#EXT-X-") {
+        if is_hls_manifest_tag(line) {
             return Err(ParseError::HlsManifest);
         }
         if raw_line.len() > MAX_LINE_BYTES {
@@ -295,7 +458,15 @@ fn build_channel(
     base: Option<&Url>,
     diagnostics: &mut Diagnostics,
 ) -> Option<IncomingChannel> {
-    let stream_url = media_url(raw_url, base)?;
+    let (address, user_agent, referer) = split_link_headers(raw_url);
+    let stream_url = media_url(address, base)?;
+    // These belong to exactly this address, so they win over separate lines.
+    if let Some(value) = user_agent {
+        metadata.user_agent = bounded_text(&value, 1024, diagnostics);
+    }
+    if let Some(value) = referer {
+        metadata.referer = bounded_text(&value, MAX_URL_BYTES, diagnostics);
+    }
     let imported_name = metadata
         .title
         .take()

@@ -51,6 +51,12 @@ macro_rules! spawn_clone {
 }
 pub(crate) use spawn_clone;
 
+/// Marks a text for translation that is only passed to `gettext` later.
+#[allow(non_snake_case)]
+pub(crate) const fn N_(text: &'static str) -> &'static str {
+    text
+}
+
 pub fn format_timestamp_full(t: i64) -> Option<glib::GString> {
     // translators:  %b is Month name (short)
     //				 %-e is the Day number

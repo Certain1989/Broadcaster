@@ -6,8 +6,9 @@
 //! Run only in the dedicated, bounded capacity CI workflow.
 use super::{
     cache::{read_guide_window, replace_guide_snapshot},
-    ingest::{enable_o01_measurement, import_xmltv, take_o01_observation},
+    ingest::{enable_o01_measurement, import_xmltv, take_o01_observation, ImportChecks},
     model::{EpgError, GuideChannel, GuideSnapshot, Programme},
+    staged::import_xmltv_staged,
     xmltv::{decode_xmltv, ParseLimits},
 };
 use flate2::{write::GzEncoder, Compression};
@@ -17,8 +18,8 @@ use std::{
     io::{BufReader, BufWriter, Write},
     path::{Path, PathBuf},
     process::Command,
-    sync::atomic::AtomicBool,
-    time::Instant,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
 };
 
 fn test_directory(scenario: &str) -> PathBuf {
@@ -362,6 +363,110 @@ fn streamed_capacity_case(scenario: &str, channels: usize, programmes: usize, gz
     assert_eq!(integrity, "ok");
     drop(reopened);
     fs::remove_dir_all(dir).unwrap();
+}
+
+/// The path that the application uses: a private file is prepared first, then the
+/// real database is changed. The second import replaces every programme, which
+/// is the longest possible change, while other connections keep working with the
+/// normal timeout of the application.
+fn staged_capacity_case(scenario: &str, channels: usize, programmes: usize) {
+    let dir = O01Directory(test_directory(scenario));
+    let input = dir.0.join("fixture.xml.gz");
+    write_gzip_fixture(&input, channels, programmes);
+    let store = crate::streams::storage::Storage::at(dir.0.join("private/db.sqlite3"));
+    store.initialize().unwrap();
+    let mut conn = store.connect().unwrap();
+    conn.execute(
+        "INSERT INTO epg_sources
+         (id,name,origin_kind,origin_locator,created_at,updated_at)
+         VALUES ('fixture','Synthetic guide','local_file','/fixture',1,1)",
+        [],
+    )
+    .unwrap();
+    for pass in ["new", "every_programme_changed"] {
+        let revision = conn
+            .query_row(
+                "SELECT updated_at FROM epg_sources WHERE id='fixture'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let prepared = store.epg_spool_path();
+        let finished = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            let probe = |sql: &'static str| {
+                let (store, finished) = (&store, &finished);
+                move || {
+                    let mut longest = 0;
+                    while !finished.load(Ordering::Acquire) {
+                        let start = Instant::now();
+                        let conn = store.connect().expect("open during an import");
+                        conn.execute_batch(sql).expect("use during an import");
+                        longest = longest.max(start.elapsed().as_millis());
+                        std::thread::sleep(Duration::from_millis(20));
+                    }
+                    longest
+                }
+            };
+            let reader = scope.spawn(probe("SELECT count(*) FROM iptv_view_preferences"));
+            let writer = scope.spawn(probe(
+                "UPDATE iptv_view_preferences SET favourites_only=1-favourites_only",
+            ));
+            let start = Instant::now();
+            let rows = import_xmltv_staged(
+                &mut conn,
+                &prepared,
+                BufReader::new(File::open(&input).unwrap()),
+                "fixture",
+                revision,
+                revision,
+                true,
+                ImportChecks {
+                    cancelled: &AtomicBool::new(false),
+                    headroom: None,
+                },
+            );
+            let importer_ms = start.elapsed().as_millis();
+            finished.store(true, Ordering::Release);
+            assert_eq!(rows.expect("staged import").programmes, programmes);
+            println!(
+                "EPG_CAPACITY scenario={scenario} path=staged pass={pass} importer_ms={importer_ms} \
+                 longest_read_ms={} longest_write_ms={} db_bytes={} stage_bytes={}",
+                reader.join().unwrap(),
+                writer.join().unwrap(),
+                file_bytes(store.database_path()),
+                file_bytes(&prepared),
+            );
+        });
+        fs::remove_file(prepared).unwrap();
+        let unchanged: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM epg_programmes WHERE description='previous'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(unchanged, 0);
+        conn.execute(
+            "UPDATE epg_programmes SET title='previous '||title,description='previous'",
+            [],
+        )
+        .unwrap();
+    }
+}
+
+// These names share the filters of the direct importer cases, so the capacity
+// workflow runs both.
+#[test]
+#[ignore = "bounded opt-in release importer benchmark; fabricated XMLTV only"]
+fn epg_capacity_de_plain_streamed_success_staged() {
+    staged_capacity_case("de-staged", 2_000, 100_000);
+}
+
+#[test]
+#[ignore = "IMPORT_CAPACITY SUPPORTED_FLOOR approved 15k / 1.5m production path"]
+fn epg_capacity_supported_floor_streamed_staged() {
+    staged_capacity_case("floor-staged", 15_000, 1_500_000);
 }
 
 #[test]

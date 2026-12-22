@@ -3,6 +3,7 @@
 
 //! Bounded retrieval of user-selected playlists. Never expose a URL, path, header
 //! or dependency error in Debug, Display, tracing or a UI-facing failure.
+use gettextrs::gettext;
 use std::{
     fmt,
     future::Future,
@@ -59,15 +60,15 @@ pub(crate) enum FetchError {
 
 impl fmt::Display for FetchError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Self::InvalidOrigin => "Invalid playlist origin",
-            Self::Redirect => "Playlist redirect was rejected",
-            Self::HttpStatus => "Playlist server returned an error status",
-            Self::Network => "Playlist connection failed",
-            Self::Timeout => "Playlist retrieval timed out",
-            Self::BodyTooLarge => "Playlist exceeds the 32 MiB limit",
-            Self::LocalAccess => "Local playlist cannot be accessed",
-            Self::Cancelled => "Playlist retrieval was cancelled",
+        f.write_str(&match self {
+            Self::InvalidOrigin => gettext("Invalid playlist origin"),
+            Self::Redirect => gettext("Playlist redirect was rejected"),
+            Self::HttpStatus => gettext("Playlist server returned an error status"),
+            Self::Network => gettext("Playlist connection failed"),
+            Self::Timeout => gettext("Playlist retrieval timed out"),
+            Self::BodyTooLarge => gettext("Playlist exceeds the 32 MiB limit"),
+            Self::LocalAccess => gettext("Local playlist cannot be accessed"),
+            Self::Cancelled => gettext("Playlist retrieval was cancelled"),
         })
     }
 }

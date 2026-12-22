@@ -5,7 +5,7 @@
 //! hints, stream headers, Live programmes or view repaint/focus events.
 use super::{
     headroom::ImportHeadroom,
-    ingest::{import_xmltv_guarded, ImportChecks},
+    ingest::ImportChecks,
     limits,
     model::{EpgError, LimitKind},
     network::{self, GuideCancellation, GuideFetchError},
@@ -13,6 +13,7 @@ use super::{
         ConfirmedGuideDeletion, GuideSource, GuideSourceRegistry, PrivateGuideSource,
         RegistryError, SourceOrigin,
     },
+    staged::import_xmltv_staged,
     xmltv::StreamedRows,
 };
 use crate::streams::{epg_spool::AttemptSpool, storage::Storage};
@@ -58,6 +59,8 @@ pub enum GuideServiceError {
     DiskFull,
     Disabled,
     AlreadyRunning,
+    /// Another guide holds the single import slot. This source was not tried.
+    ImportSlotBusy,
     Cancelled,
     LocalAccess,
     WorkerFailed,
@@ -74,6 +77,7 @@ impl fmt::Display for GuideServiceError {
             Self::DiskFull => "disk_full",
             Self::Disabled => "source_disabled",
             Self::AlreadyRunning => "refresh_in_progress",
+            Self::ImportSlotBusy => "other_refresh_in_progress",
             Self::Cancelled => "cancelled",
             Self::LocalAccess => "local_access",
             Self::WorkerFailed => "worker_failed",
@@ -458,6 +462,12 @@ impl GlobalGuideManager {
             Err(error) => Err(error),
         };
         if let Err(error) = result {
+            // Waiting for the import slot is not an attempt. Recording one would
+            // show a false failure and hold back the next scheduled refresh.
+            if error == GuideServiceError::ImportSlotBusy {
+                self.terminal(&id, &Err(error)).await;
+                return Err(error);
+            }
             let error_code = match error {
                 GuideServiceError::Fetch(error) => error.code(),
                 GuideServiceError::InvalidXml => "invalid_xml",
@@ -468,7 +478,10 @@ impl GlobalGuideManager {
                 GuideServiceError::LocalAccess => "local_access",
                 GuideServiceError::Cancelled => "cancelled",
                 GuideServiceError::Disabled => "source_disabled",
-                _ => "network",
+                GuideServiceError::Source(_) => "storage_failed",
+                GuideServiceError::AlreadyRunning
+                | GuideServiceError::ImportSlotBusy
+                | GuideServiceError::WorkerFailed => "worker_failed",
             };
             // Best effort only: never mask the original sanitized error.
             let source_id = id.clone();
@@ -497,7 +510,7 @@ impl GlobalGuideManager {
                 .heavy_imports
                 .clone()
                 .try_acquire_owned()
-                .map_err(|_| GuideServiceError::AlreadyRunning)?,
+                .map_err(|_| GuideServiceError::ImportSlotBusy)?,
         );
         let path = self.inner.registry.spool_path();
         let cleanup = Arc::new(AttemptSpool::new(path.clone()).map_err(local_spool_error)?);
@@ -553,8 +566,13 @@ impl GlobalGuideManager {
                 if guard.as_ref().is_some_and(|guard| !guard.admit()) {
                     return Err(GuideServiceError::DiskFull);
                 }
-                let rows = import_xmltv_guarded(
+                // A second private file with the same crash cleanup.
+                let prepared = store.spool_path();
+                let _prepared_cleanup =
+                    AttemptSpool::new(prepared.clone()).map_err(local_spool_error)?;
+                let rows = import_xmltv_staged(
                     &mut conn,
+                    &prepared,
                     BufReader::new(file),
                     &source_id,
                     timestamp,
@@ -1325,6 +1343,36 @@ mod epg_cache_admission_tests {
             Err(GuideServiceError::Fetch(
                 GuideFetchError::NetworkScopeDenied
             ))
+        ));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_busy_import_slot_is_not_recorded_as_a_failed_attempt() {
+        let (dir, manager) = manager();
+        let source = sample(&manager).await;
+        manager
+            .set_schedule(source.id.clone(), true, DEFAULT_REFRESH_SECONDS)
+            .await
+            .unwrap();
+        let other = manager
+            .inner
+            .heavy_imports
+            .clone()
+            .try_acquire_owned()
+            .unwrap();
+        assert_eq!(
+            manager.refresh_scheduled(source.id.clone()).await,
+            Err(GuideServiceError::ImportSlotBusy)
+        );
+        let view = manager.inner.registry.get(&source.id).unwrap();
+        assert_eq!((view.last_attempt_at, view.last_error_code), (None, None));
+        assert_eq!(manager.due_ids().await.unwrap(), vec![source.id.clone()]);
+        // The next scheduler pass runs as soon as the slot is free.
+        drop(other);
+        assert!(matches!(
+            manager.refresh_scheduled(source.id.clone()).await,
+            Err(GuideServiceError::Fetch(_))
         ));
         fs::remove_dir_all(dir).unwrap();
     }

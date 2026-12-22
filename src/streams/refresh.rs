@@ -6,10 +6,11 @@
 //! blocking commit. Once BEGIN IMMEDIATE is entered, success is authoritative.
 use super::{
     model::*,
+    parser::stored_link,
     storage::{load_source, map_sql, Storage, StorageError, StorageResult},
 };
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 #[derive(Clone, Debug)]
 struct Existing {
@@ -19,6 +20,45 @@ struct Existing {
     group: Option<String>,
     name: String,
     present: bool,
+    order: u32,
+    details: Details,
+}
+/// Everything else that a playlist says about a channel.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+struct Details {
+    tvg_name: Option<String>,
+    logo_url: Option<String>,
+    channel_number: Option<String>,
+    region: (Option<String>, Option<String>),
+    user_agent: Option<String>,
+    referer: Option<String>,
+    facets: BTreeSet<(&'static str, String)>,
+}
+impl Details {
+    fn of(entry: &IncomingChannel) -> Self {
+        let region = entry.region.as_ref();
+        let facets = [
+            (FacetDimension::Language, &entry.languages),
+            (FacetDimension::Country, &entry.countries),
+        ];
+        Self {
+            tvg_name: entry.tvg_name.clone(),
+            logo_url: entry.logo_url.clone(),
+            channel_number: entry.channel_number.clone(),
+            region: (
+                region.and_then(|region| region.code.clone()),
+                region.and_then(|region| region.label.clone()),
+            ),
+            user_agent: entry.user_agent.clone(),
+            referer: entry.referer.clone(),
+            facets: facets
+                .into_iter()
+                .flat_map(|(facet, values)| {
+                    values.iter().map(move |value| (facet.sql(), value.clone()))
+                })
+                .collect(),
+        }
+    }
 }
 #[derive(Clone, Debug)]
 struct Plan {
@@ -40,29 +80,127 @@ fn pair_key(group: Option<&str>, name: &str) -> String {
 fn load_old(conn: &Connection, source_id: &str) -> StorageResult<Vec<Existing>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id,tvg_id,stream_url,group_title,imported_name,is_present
+            "SELECT id,tvg_id,stream_url,group_title,imported_name,is_present,playlist_order,
+                    tvg_name,logo_url,channel_number,imported_region_code,imported_region_label,
+                    user_agent,http_referer
          FROM iptv_channels WHERE source_id=?1 ORDER BY id",
         )
         .map_err(map_sql)?;
-    let result = stmt
+    let mut channels = stmt
         .query_map([source_id], |r| {
+            // Entries from before link headers were recognised still have
+            // them in the address. They must match the same channel.
+            let link: String = r.get(2)?;
+            let (address, user_agent, referer) = stored_link(&link);
             Ok(Existing {
                 id: r.get(0)?,
                 tvg: r.get(1)?,
-                url: r.get(2)?,
+                url: address.to_owned(),
                 group: r.get(3)?,
                 name: r.get(4)?,
                 present: r.get::<_, i32>(5)? != 0,
+                order: r.get(6)?,
+                details: Details {
+                    tvg_name: r.get(7)?,
+                    logo_url: r.get(8)?,
+                    channel_number: r.get(9)?,
+                    region: (r.get(10)?, r.get(11)?),
+                    user_agent: user_agent.or(r.get(12)?),
+                    referer: referer.or(r.get(13)?),
+                    facets: BTreeSet::new(),
+                },
             })
         })
         .map_err(map_sql)?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(map_sql);
-    result
+        .map_err(map_sql)?;
+    let mut stmt = conn
+        .prepare(
+            "SELECT f.channel_id,f.facet,f.value FROM iptv_channel_imported_facets f
+             JOIN iptv_channels c ON c.id=f.channel_id WHERE c.source_id=?1",
+        )
+        .map_err(map_sql)?;
+    let mut rows = stmt.query([source_id]).map_err(map_sql)?;
+    while let Some(row) = rows.next().map_err(map_sql)? {
+        let (id, facet, value): (String, String, String) =
+            (|| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))().map_err(map_sql)?;
+        let facet = [FacetDimension::Language, FacetDimension::Country]
+            .into_iter()
+            .map(FacetDimension::sql)
+            .find(|name| *name == facet);
+        let channel = channels.binary_search_by(|channel| channel.id.cmp(&id));
+        if let (Some(facet), Ok(index)) = (facet, channel) {
+            channels[index].details.facets.insert((facet, value));
+        }
+    }
+    Ok(channels)
+}
+/// Pair entries whose ID, address, group, name and all other details are
+/// unchanged. A playlist may list the same channel more than once. Such copies
+/// are interchangeable, so pairing them in playlist order guesses nothing,
+/// provided that their number is unchanged. A different number stays unmatched.
+/// Variants that differ in any detail, such as a request header, are never
+/// treated as copies of each other.
+fn match_identical(
+    old: &[Existing],
+    new: &[IncomingChannel],
+    matches: &mut [Option<usize>],
+    consumed: &mut HashSet<usize>,
+) {
+    type Key<'a> = (
+        Option<&'a str>,
+        &'a str,
+        Option<&'a str>,
+        &'a str,
+        &'a Details,
+    );
+    let details: Vec<Details> = new.iter().map(Details::of).collect();
+    let mut old_keys: HashMap<Key<'_>, Vec<usize>> = HashMap::new();
+    let mut new_keys: HashMap<Key<'_>, Vec<usize>> = HashMap::new();
+    for (i, row) in old.iter().enumerate() {
+        let key = (
+            row.tvg.as_deref(),
+            row.url.as_str(),
+            row.group.as_deref(),
+            row.name.as_str(),
+            &row.details,
+        );
+        old_keys.entry(key).or_default().push(i);
+    }
+    for (i, row) in new.iter().enumerate() {
+        let key = (
+            row.tvg_id.as_deref(),
+            row.stream_url.as_str(),
+            row.group_title.as_deref(),
+            row.imported_name.as_str(),
+            &details[i],
+        );
+        new_keys.entry(key).or_default().push(i);
+    }
+    for (key, mut new_idxs) in new_keys {
+        let Some(mut old_idxs) = old_keys.remove(&key) else {
+            continue;
+        };
+        // Copies that an earlier refresh retired do not make the current ones
+        // ambiguous.
+        if old_idxs.iter().any(|&i| old[i].present) {
+            old_idxs.retain(|&i| old[i].present);
+        }
+        if old_idxs.len() != new_idxs.len() {
+            continue;
+        }
+        old_idxs.sort_by_key(|&i| old[i].order);
+        new_idxs.sort_by_key(|&i| new[i].order);
+        for (oi, ni) in old_idxs.into_iter().zip(new_idxs) {
+            matches[ni] = Some(oi);
+            consumed.insert(oi);
+        }
+    }
 }
 fn match_entries(old: &[Existing], new: &[IncomingChannel]) -> Plan {
     let mut matches = vec![None; new.len()];
     let mut consumed = HashSet::new();
+    match_identical(old, new, &mut matches, &mut consumed);
     for priority in 0..3 {
         let mut old_keys: HashMap<String, Vec<usize>> = HashMap::new();
         let mut new_keys: HashMap<String, Vec<usize>> = HashMap::new();
@@ -401,6 +539,41 @@ mod identity_tests {
         }
     }
     #[test]
+    fn a_channel_keeps_its_identity_when_link_headers_leave_the_address() {
+        let dir = std::env::temp_dir().join(format!("link-headers-{}", uuid::Uuid::new_v4()));
+        let store = Storage::at(dir.join("db.sqlite3"));
+        store.initialize().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut entry = fake(
+            "Old name",
+            0,
+            None,
+            "https://example.invalid/1|User-Agent=A",
+        );
+        let snapshot = ValidatedSnapshot::new(id.clone(), vec![entry.clone()]).unwrap();
+        let draft = SourceDraft {
+            name: "Fabricated".into(),
+            origin: SourceOrigin {
+                kind: OriginKind::LocalFile,
+                locator: "/synthetic.m3u".into(),
+            },
+            enabled: true,
+            order: 0,
+            defaults: SourceDefaults::default(),
+        };
+        store
+            .create_source_with_initial_snapshot(&id, &draft, &snapshot, 1)
+            .unwrap();
+        entry.imported_name = "New name".into();
+        entry.stream_url = "https://example.invalid/1".into();
+        entry.user_agent = Some("A".into());
+        let next = ValidatedSnapshot::new(id, vec![entry]).unwrap();
+        let preview = store.preview_refresh(&next).unwrap();
+        assert_eq!((preview.matched, preview.added, preview.missing), (1, 0, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn unique_tvg_survives_token_change_and_reorder() {
         let old = vec![Existing {
             id: "a".into(),
@@ -409,6 +582,8 @@ mod identity_tests {
             group: None,
             name: "First".into(),
             present: true,
+            order: 0,
+            details: Details::default(),
         }];
         let new = vec![fake(
             "Renamed",
@@ -428,6 +603,8 @@ mod identity_tests {
                 group: None,
                 name: "Dup".into(),
                 present: true,
+                order: 0,
+                details: Details::default(),
             },
             Existing {
                 id: "b".into(),
@@ -436,9 +613,125 @@ mod identity_tests {
                 group: None,
                 name: "Dup".into(),
                 present: true,
+                order: 0,
+                details: Details::default(),
             },
         ];
         let new = vec![fake("Dup", 0, Some("dup"), "https://example.invalid/x")];
         assert_eq!(match_entries(&old, &new).matches, vec![None]);
+    }
+    #[test]
+    fn identical_copies_keep_their_identity_in_playlist_order() {
+        let copy = |id: &str, order, present| Existing {
+            id: id.into(),
+            tvg: Some("dup".into()),
+            url: "https://example.invalid/x".into(),
+            group: None,
+            name: "Dup".into(),
+            present,
+            order,
+            details: Details::default(),
+        };
+        // Row IDs are random, so their order says nothing about the playlist.
+        let old = vec![
+            copy("a", 7, true),
+            copy("b", 2, true),
+            copy("retired", 1, false),
+        ];
+        let new = vec![
+            fake("Dup", 0, Some("dup"), "https://example.invalid/x"),
+            fake("Dup", 1, Some("dup"), "https://example.invalid/x"),
+        ];
+        let plan = match_entries(&old, &new);
+        assert_eq!(plan.matches, vec![Some(1), Some(0)]);
+        assert_eq!((plan.matched, plan.missing), (2, 0));
+
+        // A third copy makes it unclear which one is new.
+        let mut more = new.clone();
+        more.push(fake("Dup", 2, Some("dup"), "https://example.invalid/x"));
+        assert_eq!(match_entries(&old, &more).matches, vec![None; 3]);
+        // Copies that differ in any respect are not interchangeable.
+        let mut changed = new.clone();
+        changed[0].stream_url = "https://example.invalid/y".into();
+        assert_eq!(match_entries(&old, &changed).matches, vec![None; 2]);
+        let changes: [fn(&mut IncomingChannel); 8] = [
+            |entry| entry.tvg_name = Some("x".into()),
+            |entry| entry.logo_url = Some("https://example.invalid/x.png".into()),
+            |entry| entry.channel_number = Some("1".into()),
+            |entry| {
+                entry.region = Some(Region {
+                    code: Some("x".into()),
+                    label: None,
+                })
+            },
+            |entry| entry.user_agent = Some("x".into()),
+            |entry| entry.referer = Some("https://example.invalid/x".into()),
+            |entry| entry.languages = ["de".to_owned()].into(),
+            |entry| entry.countries = ["DE".to_owned()].into(),
+        ];
+        for change in changes {
+            let mut changed = new.clone();
+            change(&mut changed[0]);
+            assert_eq!(match_entries(&old, &changed).matches, vec![None; 2]);
+        }
+    }
+
+    /// Two entries that differ only in a header, or in another detail, are
+    /// different channels. Their favourites follow the detail, not the position.
+    #[test]
+    fn variants_of_a_channel_keep_their_favourite_when_they_change_places() {
+        let changes: [fn(&mut IncomingChannel); 4] = [
+            |entry| entry.referer = Some("https://example.invalid/a".into()),
+            |entry| entry.user_agent = Some("A".into()),
+            |entry| entry.channel_number = Some("7".into()),
+            |entry| entry.languages = ["de".to_owned()].into(),
+        ];
+        for change in changes {
+            let dir = std::env::temp_dir().join(format!("variants-{}", uuid::Uuid::new_v4()));
+            let store = Storage::at(dir.join("db.sqlite3"));
+            store.initialize().unwrap();
+            let id = uuid::Uuid::new_v4().to_string();
+            let entry = |order| fake("Same", order, Some("same"), "https://example.invalid/1");
+            let mut first = [entry(0), entry(1)];
+            change(&mut first[0]);
+            let snapshot = ValidatedSnapshot::new(id.clone(), first.to_vec()).unwrap();
+            let draft = SourceDraft {
+                name: "Fabricated".into(),
+                origin: SourceOrigin {
+                    kind: OriginKind::LocalFile,
+                    locator: "/synthetic.m3u".into(),
+                },
+                enabled: true,
+                order: 0,
+                defaults: SourceDefaults::default(),
+            };
+            store
+                .create_source_with_initial_snapshot(&id, &draft, &snapshot, 1)
+                .unwrap();
+            let at = |order: i64| -> String {
+                store
+                    .connect()
+                    .unwrap()
+                    .query_row(
+                        "SELECT id FROM iptv_channels WHERE is_present=1 AND playlist_order=?1",
+                        [order],
+                        |row| row.get(0),
+                    )
+                    .unwrap()
+            };
+            let (special, plain) = (at(0), at(1));
+            store.toggle_favourite(&special).unwrap();
+
+            let mut second = [entry(0), entry(1)];
+            change(&mut second[1]);
+            let next = ValidatedSnapshot::new(id, second.to_vec()).unwrap();
+            let preview = store.preview_refresh(&next).unwrap();
+            assert_eq!((preview.matched, preview.added, preview.missing), (2, 0, 0));
+            store
+                .commit_refresh(&next, &preview, &RefreshDecision::NotRequired, 2)
+                .unwrap();
+            assert_eq!((at(0), at(1)), (plain, special));
+            let _ = std::fs::remove_dir_all(dir);
+        }
     }
 }

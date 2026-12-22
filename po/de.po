@@ -1115,3 +1115,1591 @@ msgstr "Eine Sendung wurde ausgelassen, weil ihr Titel oder ihre Beschreibung ni
 
 msgid "programmes were omitted because their titles or descriptions contain unsupported control characters."
 msgstr "Sendungen wurden ausgelassen, weil ihre Titel oder Beschreibungen nicht unterstützte Steuerzeichen enthalten."
+
+#: src/epg/desktop.rs
+msgid "Enter a valid guide name and XMLTV location."
+msgstr "Geben Sie einen gültigen Namen und eine gültige XMLTV-Adresse für den Programmführer ein."
+
+#: src/epg/desktop.rs
+msgid "This programme guide has already been added."
+msgstr "Dieser Programmführer wurde bereits hinzugefügt."
+
+#: src/epg/desktop.rs
+msgid "The programme guide no longer exists."
+msgstr "Der Programmführer existiert nicht mehr."
+
+#: src/epg/desktop.rs
+msgid "Guide settings changed. Close this dialog and reopen it."
+msgstr "Die Einstellungen des Programmführers haben sich geändert. Schließen Sie diesen Dialog und öffnen Sie ihn erneut."
+
+#: src/epg/desktop.rs
+msgid "Enable this guide before refreshing it."
+msgstr "Aktivieren Sie diesen Programmführer, bevor Sie ihn aktualisieren."
+
+#: src/epg/desktop.rs
+msgid "Enter a valid HTTP(S) URL or select a local XMLTV file."
+msgstr "Geben Sie eine gültige HTTP(S)-URL ein oder wählen Sie eine lokale XMLTV-Datei aus."
+
+#: src/epg/desktop.rs
+msgid "This guide's network location is not allowed."
+msgstr "Die Netzwerkadresse dieses Programmführers ist nicht erlaubt."
+
+#: src/epg/desktop.rs
+msgid "The guide server returned an HTTP error."
+msgstr "Der Server des Programmführers hat einen HTTP-Fehler gemeldet."
+
+#: src/epg/desktop.rs
+msgid "Cannot reach the guide server. Check your connection."
+msgstr "Der Server des Programmführers ist nicht erreichbar. Überprüfen Sie Ihre Verbindung."
+
+#: src/epg/desktop.rs
+msgid "The guide download timed out."
+msgstr "Beim Herunterladen des Programmführers wurde das Zeitlimit überschritten."
+
+#: src/epg/desktop.rs
+msgid "A programme description is longer than the permitted limit."
+msgstr "Eine Sendungsbeschreibung ist länger als erlaubt."
+
+#: src/epg/desktop.rs
+msgid "The guide exceeds a download or decompression safety limit."
+msgstr "Der Programmführer überschreitet eine Sicherheitsgrenze beim Herunterladen oder Entpacken."
+
+#: src/epg/desktop.rs
+msgid "The guide exceeds the database storage limit."
+msgstr "Der Programmführer überschreitet die Speichergrenze der Datenbank."
+
+#: src/epg/desktop.rs
+msgid "The guide import took too long."
+msgstr "Der Import des Programmführers hat zu lange gedauert."
+
+#: src/epg/desktop.rs
+msgid "A programme title in this guide exceeds the 512-byte limit."
+msgstr "Ein Sendungstitel in diesem Programmführer überschreitet die Grenze von 512 Byte."
+
+#: src/epg/desktop.rs
+msgid "A programme subtitle in this guide exceeds the 512-byte limit."
+msgstr "Ein Untertitel in diesem Programmführer überschreitet die Grenze von 512 Byte."
+
+#: src/epg/desktop.rs
+msgid "A channel display name in this guide exceeds the 512-byte limit."
+msgstr "Ein Sendername in diesem Programmführer überschreitet die Grenze von 512 Byte."
+
+#: src/epg/desktop.rs
+msgid "The guide exceeds the XMLTV safety limits."
+msgstr "Der Programmführer überschreitet die XMLTV-Sicherheitsgrenzen."
+
+#: src/epg/desktop.rs
+msgid "The guide could not be imported because it contains unsupported or inconsistent XMLTV data."
+msgstr "Der Programmführer konnte nicht importiert werden, weil er nicht unterstützte oder widersprüchliche XMLTV-Daten enthält."
+
+#: src/epg/desktop.rs
+msgid "The guide is not valid UTF-8 XMLTV data."
+msgstr "Der Programmführer enthält keine gültigen XMLTV-Daten in UTF-8."
+
+#: src/epg/desktop.rs
+msgid "The guide could not be saved because there is not enough available disk space. Any previously saved guide is still available."
+msgstr "Der Programmführer konnte nicht gespeichert werden, weil nicht genügend Speicherplatz frei ist. Ein früher gespeicherter Programmführer ist weiterhin verfügbar."
+
+#: src/epg/desktop.rs
+msgid "The guide could not be saved because of a storage error."
+msgstr "Der Programmführer konnte wegen eines Speicherfehlers nicht gespeichert werden."
+
+#: src/epg/desktop.rs
+msgid "Broadcaster cannot write to its guide storage. Check the application's storage permissions."
+msgstr "Broadcaster kann nicht in den Speicher für Programmführer schreiben. Überprüfen Sie die Speicherberechtigungen der Anwendung."
+
+#: src/epg/desktop.rs
+msgid "The selected local XMLTV file cannot be opened."
+msgstr "Die ausgewählte lokale XMLTV-Datei kann nicht geöffnet werden."
+
+#: src/epg/desktop.rs
+msgid "Guide refresh cancelled."
+msgstr "Aktualisierung des Programmführers abgebrochen."
+
+#: src/epg/desktop.rs
+msgid "This guide is already being refreshed."
+msgstr "Dieser Programmführer wird bereits aktualisiert."
+
+#: src/epg/desktop.rs
+msgid "Another programme guide is being refreshed. Try again when it has finished."
+msgstr "Ein anderer Programmführer wird gerade aktualisiert. Versuchen Sie es danach erneut."
+
+#: src/epg/desktop.rs
+msgid "The guide operation failed. Please try again."
+msgstr "Die Aktion für den Programmführer ist fehlgeschlagen. Bitte versuchen Sie es erneut."
+
+#: src/epg/desktop.rs
+msgid "One programme title was shortened to fit the 512-byte limit."
+msgstr "Ein Sendungstitel wurde auf die Grenze von 512 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "programme titles were shortened to fit the 512-byte limit."
+msgstr "Sendungstitel wurden auf die Grenze von 512 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "One programme subtitle was shortened to fit the 512-byte limit."
+msgstr "Ein Untertitel wurde auf die Grenze von 512 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "programme subtitles were shortened to fit the 512-byte limit."
+msgstr "Untertitel wurden auf die Grenze von 512 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "One channel display name was shortened to fit the 512-byte limit."
+msgstr "Ein Sendername wurde auf die Grenze von 512 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "channel display names were shortened to fit the 512-byte limit."
+msgstr "Sendernamen wurden auf die Grenze von 512 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "One programme description was shortened to fit the 2,048-byte limit."
+msgstr "Eine Sendungsbeschreibung wurde auf die Grenze von 2.048 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "programme descriptions were shortened to fit the 2,048-byte limit."
+msgstr "Sendungsbeschreibungen wurden auf die Grenze von 2.048 Byte gekürzt."
+
+#: src/epg/desktop.rs
+msgid "One repeated programme had conflicting optional metadata; inconsistent fields were omitted."
+msgstr "Eine mehrfach aufgeführte Sendung hatte widersprüchliche Zusatzangaben. Die widersprüchlichen Felder wurden ausgelassen."
+
+#: src/epg/desktop.rs
+msgid "repeated programme entries had conflicting optional metadata; inconsistent fields were omitted."
+msgstr "mehrfach aufgeführte Sendungen hatten widersprüchliche Zusatzangaben. Die widersprüchlichen Felder wurden ausgelassen."
+
+#: src/epg/desktop.rs
+msgid "One programme was skipped because the guide does not declare its channel."
+msgstr "Eine Sendung wurde übersprungen, weil ihr Sender im Programmführer nicht aufgeführt ist."
+
+#: src/epg/desktop.rs
+msgid "programmes were skipped because the guide does not declare their channels."
+msgstr "Sendungen wurden übersprungen, weil ihre Sender im Programmführer nicht aufgeführt sind."
+
+#: src/epg/desktop.rs
+msgid "Confirm Shared Programme Guide"
+msgstr "Gemeinsamen Programmführer bestätigen"
+
+#: src/epg/desktop.rs
+msgid "Use this guide as the application-wide default? Per-stream overrides still take priority."
+msgstr "Diesen Programmführer als Standard für die ganze Anwendung verwenden? Eigene Zuordnungen einzelner Sender haben weiterhin Vorrang."
+
+#: src/epg/desktop.rs
+msgid "Clear the shared default guide? Explicit per-stream overrides remain unchanged."
+msgstr "Den gemeinsamen Standard-Programmführer aufheben? Eigene Zuordnungen einzelner Sender bleiben unverändert."
+
+#: src/epg/desktop.rs
+msgid "Confirm Shared Default"
+msgstr "Gemeinsamen Standard bestätigen"
+
+#: src/epg/desktop.rs
+msgid "Clear Shared Default"
+msgstr "Gemeinsamen Standard aufheben"
+
+#: src/epg/desktop.rs
+msgid "Shared guide selection updated"
+msgstr "Auswahl des gemeinsamen Programmführers aktualisiert"
+
+#: src/epg/desktop.rs
+msgid "No programme guides configured"
+msgstr "Keine Programmführer eingerichtet"
+
+#: src/epg/desktop.rs src/streams/management.rs
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+#: src/epg/desktop.rs
+msgid "Cached guide available"
+msgstr "Gespeicherter Programmführer verfügbar"
+
+#: src/epg/desktop.rs
+msgid "Not refreshed yet"
+msgstr "Noch nicht aktualisiert"
+
+#: src/epg/desktop.rs
+msgid "Last refresh failed"
+msgstr "Letzte Aktualisierung fehlgeschlagen"
+
+#: src/epg/desktop.rs
+msgid "Use as Shared Default"
+msgstr "Als gemeinsamen Standard verwenden"
+
+#: src/epg/desktop.rs
+msgid "Edit"
+msgstr "Bearbeiten"
+
+#: src/epg/desktop.rs
+msgid "Refreshing guide…"
+msgstr "Programmführer wird aktualisiert…"
+
+#: src/epg/desktop.rs
+msgid "Guide refreshed"
+msgstr "Programmführer aktualisiert"
+
+#: src/epg/desktop.rs
+msgid "Guide refreshed."
+msgstr "Programmführer aktualisiert."
+
+#: src/epg/desktop.rs
+msgid "Unable to load programme guides"
+msgstr "Programmführer konnten nicht geladen werden"
+
+#: src/epg/desktop.rs
+msgid "Programme Guide Settings"
+msgstr "Einstellungen des Programmführers"
+
+#: src/epg/desktop.rs src/streams/management.rs
+msgid "Enabled"
+msgstr "Aktiviert"
+
+#: src/epg/desktop.rs
+msgid "Automatically refresh this guide"
+msgstr "Diesen Programmführer automatisch aktualisieren"
+
+#: src/epg/desktop.rs
+msgid "Refresh when the guide is this old (hours, 6–168)"
+msgstr "Aktualisieren, sobald der Programmführer so alt ist (Stunden, 6–168)"
+
+#: src/epg/desktop.rs
+msgid "− 1 hour"
+msgstr "− 1 Stunde"
+
+#: src/epg/desktop.rs
+msgid "+ 1 hour"
+msgstr "+ 1 Stunde"
+
+#: src/epg/desktop.rs
+msgid "Apply"
+msgstr "Anwenden"
+
+#: src/epg/desktop.rs
+msgid "Remove Programme Guide?"
+msgstr "Programmführer entfernen?"
+
+#: src/epg/desktop.rs
+msgid "Removing this guide also deletes its saved schedule, manual guide mappings and playlist guide associations. IPTV playlists and playback settings remain unchanged."
+msgstr "Beim Entfernen werden auch die gespeicherten Sendezeiten, die manuellen Zuordnungen und die Verknüpfungen mit Wiedergabelisten gelöscht. IPTV-Wiedergabelisten und Wiedergabeeinstellungen bleiben unverändert."
+
+#: src/epg/desktop.rs
+msgid "Keep Guide"
+msgstr "Programmführer behalten"
+
+#: src/epg/desktop.rs
+msgid "Remove Permanently"
+msgstr "Endgültig entfernen"
+
+#: src/epg/desktop.rs
+msgid "Add Programme Guide"
+msgstr "Programmführer hinzufügen"
+
+#: src/epg/desktop.rs
+msgid "Guide name"
+msgstr "Name des Programmführers"
+
+#: src/epg/desktop.rs
+msgid "XMLTV HTTP(S) URL"
+msgstr "XMLTV-URL (HTTP(S))"
+
+#: src/epg/desktop.rs
+msgid "I explicitly trust this local-network guide origin"
+msgstr "Ich vertraue dieser Adresse im lokalen Netzwerk ausdrücklich"
+
+#: src/epg/desktop.rs
+msgid "Keep this guide updated automatically"
+msgstr "Diesen Programmführer automatisch aktuell halten"
+
+#: src/epg/desktop.rs
+msgid "When enabled, Broadcaster checks this saved guide when it is older than 24 hours while the app is running. You can disable updates in Edit."
+msgstr "Wenn aktiviert, prüft Broadcaster diesen gespeicherten Programmführer, sobald er älter als 24 Stunden ist und die Anwendung läuft. Unter „Bearbeiten“ können Sie die Aktualisierung abschalten."
+
+#: src/epg/desktop.rs
+msgid "After saving, choose ‘Use as Shared Default’ in Programme Guides to enable automatic channel matching. Or select the guide for a particular playlist in Programme Mapping."
+msgstr "Wählen Sie nach dem Speichern unter „Programmführer“ die Aktion „Als gemeinsamen Standard verwenden“, um Sender automatisch zuzuordnen. Oder wählen Sie den Programmführer für eine bestimmte Wiedergabeliste unter „Programmzuordnung“ aus."
+
+#: src/epg/desktop.rs
+msgid "Save Guide"
+msgstr "Programmführer speichern"
+
+#: src/epg/desktop.rs src/streams/management.rs
+msgid "Programme Guides"
+msgstr "Programmführer"
+
+#: src/epg/desktop.rs
+msgid "Adding a programme guide does not automatically enable matching. After adding it, choose ‘Use as Shared Default’ for automatic matching across your playlists; otherwise select a guide for each playlist in Programme Mapping. M3U guide hints are never imported automatically."
+msgstr "Ein hinzugefügter Programmführer wird nicht automatisch zugeordnet. Wählen Sie danach „Als gemeinsamen Standard verwenden“, um Sender aller Wiedergabelisten automatisch zuzuordnen. Andernfalls wählen Sie unter „Programmzuordnung“ für jede Wiedergabeliste einen Programmführer aus. Hinweise auf Programmführer in M3U-Dateien werden nie automatisch importiert."
+
+#: src/epg/desktop.rs
+msgid "Add URL"
+msgstr "URL hinzufügen"
+
+#: src/epg/desktop.rs
+msgid "Choose Local XMLTV"
+msgstr "Lokale XMLTV-Datei auswählen"
+
+#: src/keyboard.rs src/live/view.blp src/mediathek/view.blp src/streams/view.blp
+msgid "Open on-screen keyboard"
+msgstr "Bildschirmtastatur öffnen"
+
+#: src/mpv.rs
+msgid "Remove the argument separator “--” from the mpv arguments in the preferences. Broadcaster adds its own."
+msgstr "Entfernen Sie das Trennzeichen „--“ aus den mpv-Argumenten in den Einstellungen. Broadcaster fügt sein eigenes hinzu."
+
+#: src/mpv.rs
+msgid "Imported stream headers conflict with custom mpv HTTP header options. Remove --http-header-fields or --stream-lavf-o from your global player options to play this channel."
+msgstr "Die importierten Stream-Header stehen im Konflikt mit eigenen HTTP-Header-Optionen für mpv. Entfernen Sie --http-header-fields oder --stream-lavf-o aus den allgemeinen Player-Optionen, um diesen Sender abzuspielen."
+
+#: src/mpv.rs
+msgid "Playback was replaced by a newer request."
+msgstr "Die Wiedergabe wurde durch eine neuere Anforderung ersetzt."
+
+#: src/mpv.rs
+msgid "exit status {status}"
+msgstr "Exit-Status {status}"
+
+#: src/preferences/dialog.blp
+msgid "Preferred Quality"
+msgstr "Bevorzugte Qualität"
+
+#: src/preferences/dialog.blp
+msgid "For Mediathek videos started with the play button."
+msgstr "Für Mediathek-Videos, die mit der Wiedergabetaste gestartet werden."
+
+#: src/preferences/dialog.blp
+msgid "High"
+msgstr "Hoch"
+
+#: src/preferences/dialog.blp
+msgid "Medium"
+msgstr "Mittel"
+
+#: src/preferences/dialog.blp
+msgid "Low"
+msgstr "Niedrig"
+
+#: src/preferences/live/selector.rs
+msgid "At least one channel must stay visible"
+msgstr "Mindestens ein Sender muss sichtbar bleiben"
+
+#: src/streams/editor.rs src/streams/management.rs
+msgid "disabled"
+msgstr "deaktiviert"
+
+#: src/streams/editor.rs
+msgid "Guide disabled — enable and refresh it before reviewing matches"
+msgstr "Programmführer deaktiviert — aktivieren und aktualisieren Sie ihn, bevor Sie Treffer prüfen"
+
+#: src/streams/editor.rs
+msgid "No successful import — refresh the guide before reviewing matches"
+msgstr "Kein erfolgreicher Import — aktualisieren Sie den Programmführer, bevor Sie Treffer prüfen"
+
+#: src/streams/editor.rs
+msgid "unknown time"
+msgstr "unbekannte Zeit"
+
+#: src/streams/editor.rs
+msgid "import time in future; verify clock"
+msgstr "Importzeit liegt in der Zukunft; überprüfen Sie die Uhr"
+
+#: src/streams/editor.rs
+msgid "older than three days; may be stale"
+msgstr "älter als drei Tage; möglicherweise veraltet"
+
+#: src/streams/editor.rs
+msgid "imported, but current programme coverage is not guaranteed"
+msgstr "importiert, aber das aktuelle Programm ist nicht garantiert enthalten"
+
+#: src/streams/editor.rs
+msgid "Last successful import"
+msgstr "Letzter erfolgreicher Import"
+
+#: src/streams/editor.rs
+msgid "Confirm Programme Mapping"
+msgstr "Programmzuordnung bestätigen"
+
+#: src/streams/editor.rs
+msgid "Confirm mapping for THIS stream only?"
+msgstr "Zuordnung NUR für diesen Stream bestätigen?"
+
+#: src/streams/editor.rs
+msgid "Name resemblance is NOT schedule evidence. Confirm this exact XMLTV ID for THIS stream only?"
+msgstr "Ein ähnlicher Name ist KEIN Beleg für dasselbe Programm. Genau diese XMLTV-ID NUR für diesen Stream bestätigen?"
+
+#: src/streams/editor.rs
+msgid "Confirm mapping for ALL streams with this exact case-sensitive tvg-id across playlists selecting this guide?"
+msgstr "Zuordnung für ALLE Streams mit genau dieser tvg-id (Groß-/Kleinschreibung beachten) in allen Wiedergabelisten mit diesem Programmführer bestätigen?"
+
+#: src/streams/editor.rs
+msgid "Make this guide an explicit exception for all channels of this playlist?"
+msgstr "Diesen Programmführer als ausdrückliche Ausnahme für alle Sender dieser Wiedergabeliste festlegen?"
+
+#: src/streams/editor.rs
+msgid "Remove this playlist exception and return to the shared guide default?"
+msgstr "Diese Ausnahme der Wiedergabeliste entfernen und zum gemeinsamen Standard zurückkehren?"
+
+#: src/streams/editor.rs
+msgid "Clear only this stream's saved guide mapping?"
+msgstr "Nur die gespeicherte Zuordnung dieses Streams löschen?"
+
+#: src/streams/editor.rs
+msgid "Playlist channel"
+msgstr "Sender der Wiedergabeliste"
+
+#: src/streams/editor.rs
+msgid "Original imported tvg-id"
+msgstr "Ursprünglich importierte tvg-id"
+
+#: src/streams/editor.rs
+msgid "Guide"
+msgstr "Programmführer"
+
+#: src/streams/editor.rs
+msgid "Full XMLTV ID (case-sensitive)"
+msgstr "Vollständige XMLTV-ID (Groß-/Kleinschreibung beachten)"
+
+#: src/streams/editor.rs
+msgid "Imported exact tvg-id (case-sensitive)"
+msgstr "Genaue importierte tvg-id (Groß-/Kleinschreibung beachten)"
+
+#: src/streams/editor.rs
+msgid "Selected programme guide"
+msgstr "Ausgewählter Programmführer"
+
+#: src/streams/editor.rs
+msgid "XMLTV channel ID"
+msgstr "XMLTV-Sender-ID"
+
+#: src/streams/editor.rs
+msgid "Confirm This Stream Only"
+msgstr "Nur für diesen Stream bestätigen"
+
+#: src/streams/editor.rs
+msgid "Confirm All Matching Streams"
+msgstr "Für alle passenden Streams bestätigen"
+
+#: src/streams/editor.rs
+msgid "Confirm Playlist Exception"
+msgstr "Ausnahme der Wiedergabeliste bestätigen"
+
+#: src/streams/editor.rs
+msgid "Confirm Removal"
+msgstr "Entfernen bestätigen"
+
+#: src/streams/editor.rs
+msgid "Saving exact stream mapping…"
+msgstr "Genaue Zuordnung wird gespeichert…"
+
+#: src/streams/editor.rs
+msgid "Searching selected guide…"
+msgstr "Ausgewählter Programmführer wird durchsucht…"
+
+#: src/streams/editor.rs
+msgid "Guide search page"
+msgstr "Ergebnisseite"
+
+#: src/streams/editor.rs src/streams/view.rs
+msgid "Programme mapping"
+msgstr "Programmzuordnung"
+
+#: src/streams/editor.rs
+msgid "Choose an exact identity for THIS stream; regional, language and time-shift schedules may differ."
+msgstr "Wählen Sie den genauen Sender für DIESEN Stream. Programme anderer Regionen, Sprachen oder zeitversetzter Sender können abweichen."
+
+#: src/streams/editor.rs
+msgid "No safe, same-broadcaster suggestions. Use exact search if you know the intended channel."
+msgstr "Keine sicheren Vorschläge desselben Senders. Nutzen Sie die genaue Suche, wenn Sie den gewünschten Sender kennen."
+
+#: src/streams/editor.rs
+msgid "Search all guide channels / choose exact ID…"
+msgstr "Alle Sender durchsuchen / genaue ID auswählen…"
+
+#: src/streams/editor.rs
+msgid "Exact XMLTV ID or station name"
+msgstr "Genaue XMLTV-ID oder Sendername"
+
+#: src/streams/editor.rs
+msgid "Previous"
+msgstr "Zurück"
+
+#: src/streams/editor.rs src/streams/view.rs
+msgid "Next"
+msgstr "Weiter"
+
+#: src/streams/editor.rs
+msgid "Change guide / playlist exception…"
+msgstr "Programmführer / Ausnahme der Wiedergabeliste ändern…"
+
+#: src/streams/editor.rs
+msgid "Programme Mapping"
+msgstr "Programmzuordnung"
+
+#: src/streams/editor.rs
+msgid "Select an existing guide and enter the exact XMLTV channel ID. Name suggestions never create a mapping."
+msgstr "Wählen Sie einen vorhandenen Programmführer und geben Sie die genaue XMLTV-Sender-ID ein. Namensvorschläge erstellen nie eine Zuordnung."
+
+#: src/streams/editor.rs
+msgid "missing guide"
+msgstr "fehlender Programmführer"
+
+#: src/streams/editor.rs
+msgid "Effective guide for this stream"
+msgstr "Für diesen Stream verwendeter Programmführer"
+
+#: src/streams/editor.rs
+msgid "No effective guide selected. Choose one explicitly; otherwise the EPG cannot match this stream."
+msgstr "Es wird kein Programmführer verwendet. Wählen Sie ausdrücklich einen aus, sonst kann diesem Stream kein Programm zugeordnet werden."
+
+#: src/streams/editor.rs
+msgid "Effective guide could not be checked. Reopen mapping after checking programme data."
+msgstr "Der verwendete Programmführer konnte nicht geprüft werden. Überprüfen Sie die Programmdaten und öffnen Sie die Zuordnung erneut."
+
+#: src/streams/editor.rs
+msgid "Suggested from a unique display name only. Check schedules, regional feeds and language before confirming. No global alias will be created."
+msgstr "Nur aufgrund eines eindeutigen Anzeigenamens vorgeschlagen. Prüfen Sie Sendezeiten, Regionalversionen und Sprache vor dem Bestätigen. Es wird keine allgemeine Zuordnung erstellt."
+
+#: src/streams/editor.rs
+msgid "Exact XMLTV channel ID (case-sensitive)"
+msgstr "Genaue XMLTV-Sender-ID (Groß-/Kleinschreibung beachten)"
+
+#: src/streams/editor.rs
+msgid "Use for this stream"
+msgstr "Für diesen Stream verwenden"
+
+#: src/streams/editor.rs
+msgid "Use for all streams with this exact tvg-id"
+msgstr "Für alle Streams mit genau dieser tvg-id verwenden"
+
+#: src/streams/editor.rs
+msgid "Use as playlist guide exception"
+msgstr "Als Ausnahme für diese Wiedergabeliste verwenden"
+
+#: src/streams/editor.rs
+msgid "Remove playlist guide exception"
+msgstr "Ausnahme der Wiedergabeliste entfernen"
+
+#: src/streams/editor.rs
+msgid "Remove this stream's manual mapping"
+msgstr "Manuelle Zuordnung dieses Streams entfernen"
+
+#: src/streams/editor.rs
+msgid "Review possible mappings in this guide"
+msgstr "Mögliche Zuordnungen in diesem Programmführer prüfen"
+
+#: src/streams/editor.rs
+msgid "Enter a valid exact XMLTV channel ID"
+msgstr "Geben Sie eine gültige genaue XMLTV-Sender-ID ein"
+
+#: src/streams/facet_picker.rs
+msgid "Done choosing"
+msgstr "Auswahl beenden"
+
+#: src/streams/fetch.rs
+msgid "Invalid playlist origin"
+msgstr "Ungültige Adresse der Wiedergabeliste"
+
+#: src/streams/fetch.rs
+msgid "Playlist redirect was rejected"
+msgstr "Die Weiterleitung der Wiedergabeliste wurde abgelehnt"
+
+#: src/streams/fetch.rs
+msgid "Playlist server returned an error status"
+msgstr "Der Server der Wiedergabeliste hat einen Fehler gemeldet"
+
+#: src/streams/fetch.rs
+msgid "Playlist connection failed"
+msgstr "Verbindung zur Wiedergabeliste fehlgeschlagen"
+
+#: src/streams/fetch.rs
+msgid "Playlist retrieval timed out"
+msgstr "Zeitüberschreitung beim Abrufen der Wiedergabeliste"
+
+#: src/streams/fetch.rs
+msgid "Playlist exceeds the 32 MiB limit"
+msgstr "Die Wiedergabeliste überschreitet die Grenze von 32 MiB"
+
+#: src/streams/fetch.rs
+msgid "Local playlist cannot be accessed"
+msgstr "Auf die lokale Wiedergabeliste kann nicht zugegriffen werden"
+
+#: src/streams/fetch.rs
+msgid "Playlist retrieval was cancelled"
+msgstr "Das Abrufen der Wiedergabeliste wurde abgebrochen"
+
+#: src/streams/management.rs
+msgid "This playlist uses an older text encoding. Check the channel names."
+msgstr "Diese Wiedergabeliste verwendet eine ältere Textkodierung. Prüfen Sie die Sendernamen."
+
+#: src/streams/management.rs
+msgid "Allow this playlist to connect to private LAN addresses (explicit opt-in)"
+msgstr "Dieser Wiedergabeliste Verbindungen zu privaten LAN-Adressen erlauben (ausdrückliche Zustimmung)"
+
+#: src/streams/management.rs
+msgid "LAN permission could not be saved. Retry the change; if durable revocation failed, an old grant may remain after restart."
+msgstr "Die LAN-Berechtigung konnte nicht gespeichert werden. Versuchen Sie die Änderung erneut. Falls das dauerhafte Entziehen fehlgeschlagen ist, kann eine alte Freigabe nach einem Neustart weiter gelten."
+
+#: src/streams/management.rs
+msgid "No Guide (manual channel mappings remain)"
+msgstr "Kein Programmführer (manuelle Zuordnungen bleiben erhalten)"
+
+#: src/streams/management.rs
+msgid "Inherit: no shared guide configured"
+msgstr "Übernehmen: kein gemeinsamer Programmführer eingerichtet"
+
+#: src/streams/management.rs
+msgid "Inherited shared default"
+msgstr "Übernommener gemeinsamer Standard"
+
+#: src/streams/management.rs
+msgid "Conservative coverage"
+msgstr "Vorsichtig geschätzte Abdeckung"
+
+#: src/streams/management.rs
+msgid "matched"
+msgstr "zugeordnet"
+
+#: src/streams/management.rs
+msgid "unmatched"
+msgstr "nicht zugeordnet"
+
+#: src/streams/management.rs
+msgid "exact IDs / confirmed mappings only"
+msgstr "nur genaue IDs / bestätigte Zuordnungen"
+
+#: src/streams/management.rs
+msgid "Selected guide unavailable"
+msgstr "Ausgewählter Programmführer nicht verfügbar"
+
+#: src/streams/management.rs
+msgid "not refreshed"
+msgstr "nicht aktualisiert"
+
+#: src/streams/management.rs
+msgid "Programme Guide for Playlist"
+msgstr "Programmführer für Wiedergabeliste"
+
+#: src/streams/management.rs
+msgid "This choice affects only this playlist. Manual channel mappings always win. Applying it may change the displayed programme information; no guide is fetched automatically."
+msgstr "Diese Auswahl gilt nur für diese Wiedergabeliste. Manuelle Zuordnungen haben immer Vorrang. Die angezeigten Programminformationen können sich ändern. Es wird kein Programmführer automatisch abgerufen."
+
+#: src/streams/management.rs
+msgid "Inherit Shared Default"
+msgstr "Gemeinsamen Standard übernehmen"
+
+#: src/streams/management.rs
+msgid "No Guide"
+msgstr "Kein Programmführer"
+
+#: src/streams/management.rs
+msgid "Apply to This Playlist"
+msgstr "Auf diese Wiedergabeliste anwenden"
+
+#: src/streams/management.rs
+msgid "Guide no longer available"
+msgstr "Programmführer nicht mehr verfügbar"
+
+#: src/streams/management.rs
+msgid "Backup / Restore"
+msgstr "Sichern / Wiederherstellen"
+
+#: src/streams/management.rs
+msgid "Database Backup and Restore"
+msgstr "Datenbank sichern und wiederherstellen"
+
+#: src/streams/management.rs
+msgid "Database backups contain private source URLs, local paths and possible access tokens. They include cached programmes, channels, favourites, guide links and refresh settings, but NOT GSettings, external playlist/guide files, artwork or portal grants. Keep the backup private. Export asks you to select a writable folder (not a single file), giving Broadcaster access to that folder so it can atomically save a unique backup. Restoring replaces ALL existing database data and may require reauthorizing local files."
+msgstr "Datenbanksicherungen enthalten private Quell-URLs, lokale Pfade und möglicherweise Zugangstoken. Sie umfassen gespeicherte Sendungen, Sender, Favoriten, Verknüpfungen mit Programmführern und Aktualisierungseinstellungen, aber NICHT die Anwendungseinstellungen, externe Wiedergabelisten und Programmführer, Bilder oder Dateifreigaben. Bewahren Sie die Sicherung vertraulich auf. Beim Exportieren wählen Sie einen beschreibbaren Ordner (keine einzelne Datei) aus. Broadcaster erhält Zugriff auf diesen Ordner, um dort eine eigene Sicherungsdatei anzulegen. Beim Wiederherstellen werden ALLE vorhandenen Daten der Datenbank ersetzt. Lokale Dateien müssen Sie danach möglicherweise erneut freigeben."
+
+#: src/streams/management.rs
+msgid "Export Complete Database"
+msgstr "Vollständige Datenbank exportieren"
+
+#: src/streams/management.rs
+msgid "Import and Replace Database"
+msgstr "Datenbank importieren und ersetzen"
+
+#: src/streams/management.rs
+msgid "Manage Recovery Copies"
+msgstr "Wiederherstellungskopien verwalten"
+
+#: src/streams/management.rs
+msgid "Replaced by a restored backup"
+msgstr "Durch eine wiederhergestellte Sicherung ersetzt"
+
+#: src/streams/management.rs
+msgid "Damaged database"
+msgstr "Beschädigte Datenbank"
+
+#: src/streams/management.rs
+msgid "Saved before an update"
+msgstr "Vor einer Aktualisierung gespeichert"
+
+#: src/streams/management.rs
+msgid "Recovery Copies"
+msgstr "Wiederherstellungskopien"
+
+#: src/streams/management.rs
+msgid "There are no recovery copies."
+msgstr "Es sind keine Wiederherstellungskopien vorhanden."
+
+#: src/streams/management.rs
+msgid "Broadcaster keeps the previous database when it restores a backup or updates the database format. A copy contains the same private data as the database. Delete copies that you no longer need."
+msgstr "Broadcaster behält die bisherige Datenbank, wenn eine Sicherung wiederhergestellt oder das Datenbankformat aktualisiert wird. Eine Kopie enthält dieselben privaten Daten wie die Datenbank. Löschen Sie Kopien, die Sie nicht mehr benötigen."
+
+#: src/streams/management.rs
+msgid "Delete Recovery Copy?"
+msgstr "Wiederherstellungskopie löschen?"
+
+#: src/streams/management.rs
+msgid "You can then no longer return to this database. This cannot be undone."
+msgstr "Sie können dann nicht mehr zu dieser Datenbank zurückkehren. Dies kann nicht rückgängig gemacht werden."
+
+#: src/streams/management.rs
+msgid "Keep Copy"
+msgstr "Kopie behalten"
+
+#: src/streams/management.rs
+msgid "Recovery copy deleted"
+msgstr "Wiederherstellungskopie gelöscht"
+
+#: src/streams/management.rs
+msgid "The recovery copy has changed and was not deleted"
+msgstr "Die Wiederherstellungskopie hat sich geändert und wurde nicht gelöscht"
+
+#: src/streams/management.rs
+msgid "Choose Backup Folder"
+msgstr "Sicherungsordner auswählen"
+
+#: src/streams/management.rs
+msgid "Choose a local writable folder for the database backup."
+msgstr "Wählen Sie einen lokalen beschreibbaren Ordner für die Datenbanksicherung."
+
+#: src/streams/management.rs
+msgid "Exporting Complete Database"
+msgstr "Vollständige Datenbank wird exportiert"
+
+#: src/streams/management.rs
+msgid "Creating a private, consistent SQLite backup..."
+msgstr "Private und konsistente SQLite-Sicherung wird erstellt…"
+
+#: src/streams/management.rs
+msgid "Cancel Backup"
+msgstr "Sicherung abbrechen"
+
+#: src/streams/management.rs
+msgid "Cancellation requested. Finishing the current SQLite step..."
+msgstr "Abbruch angefordert. Der aktuelle SQLite-Schritt wird noch beendet…"
+
+#: src/streams/management.rs
+msgid "Private database backup exported:"
+msgstr "Private Datenbanksicherung exportiert:"
+
+#: src/streams/management.rs
+msgid "Database backup cancelled; no finished backup was published."
+msgstr "Datenbanksicherung abgebrochen. Es wurde keine fertige Sicherung gespeichert."
+
+#: src/streams/management.rs
+msgid "Database backup export failed"
+msgstr "Export der Datenbanksicherung fehlgeschlagen"
+
+#: src/streams/management.rs
+msgid "Select a local SQLite backup file."
+msgstr "Wählen Sie eine lokale SQLite-Sicherungsdatei aus."
+
+#: src/streams/management.rs
+msgid "Validating Database Backup"
+msgstr "Datenbanksicherung wird geprüft"
+
+#: src/streams/management.rs
+msgid "Copying and validating the selected file privately..."
+msgstr "Die ausgewählte Datei wird privat kopiert und geprüft…"
+
+#: src/streams/management.rs
+msgid "Cancel Import"
+msgstr "Import abbrechen"
+
+#: src/streams/management.rs
+msgid "Cancelling staged import..."
+msgstr "Vorbereiteter Import wird abgebrochen…"
+
+#: src/streams/management.rs
+msgid "Database import cancelled; the current database is unchanged."
+msgstr "Datenbankimport abgebrochen. Die aktuelle Datenbank ist unverändert."
+
+#: src/streams/management.rs
+msgid "Confirm Complete Database Replacement"
+msgstr "Vollständigen Austausch der Datenbank bestätigen"
+
+#: src/streams/management.rs
+msgid "Playlists"
+msgstr "Wiedergabelisten"
+
+#: src/streams/management.rs
+msgid "Guides"
+msgstr "Programmführer"
+
+#: src/streams/management.rs
+msgid "Cached programmes"
+msgstr "Gespeicherte Sendungen"
+
+#: src/streams/management.rs
+msgid "This is a FULL REPLACEMENT, not a merge. Everything currently stored in Broadcaster's database will be replaced after you quit and relaunch the application. The previous database will be kept as a recovery copy. No automatic source or guide refresh will run during the restore startup."
+msgstr "Die Daten werden VOLLSTÄNDIG ERSETZT, nicht zusammengeführt. Alles, was derzeit in der Datenbank von Broadcaster gespeichert ist, wird ersetzt, nachdem Sie die Anwendung beendet und neu gestartet haben. Die bisherige Datenbank wird als Wiederherstellungskopie aufbewahrt. Beim Start mit der Wiederherstellung werden Quellen und Programmführer nicht automatisch aktualisiert."
+
+#: src/streams/management.rs
+msgid "Replace Entire Database After Restart"
+msgstr "Gesamte Datenbank nach Neustart ersetzen"
+
+#: src/streams/management.rs
+msgid "Keep Current Database"
+msgstr "Aktuelle Datenbank behalten"
+
+#: src/streams/management.rs
+msgid "Restore safely staged. Close Broadcaster and relaunch to complete replacement. Do not start another refresh now."
+msgstr "Die Wiederherstellung ist sicher vorbereitet. Schließen Sie Broadcaster und starten Sie die Anwendung neu, um den Austausch abzuschließen. Starten Sie jetzt keine weitere Aktualisierung."
+
+#: src/streams/management.rs
+msgid "Close Broadcaster Now"
+msgstr "Broadcaster jetzt schließen"
+
+#: src/streams/management.rs
+msgid "Restore staging could not be confirmed. The running database is unchanged. A pending request, if published, will be reconciled safely at next startup; do not start another refresh before restarting."
+msgstr "Die Vorbereitung der Wiederherstellung konnte nicht bestätigt werden. Die laufende Datenbank ist unverändert. Eine eventuell gespeicherte Anforderung wird beim nächsten Start sicher abgeglichen. Starten Sie vor dem Neustart keine weitere Aktualisierung."
+
+#: src/streams/management.rs
+msgid "Review required: playlist channels changed significantly"
+msgstr "Prüfung erforderlich: Die Sender der Wiedergabeliste haben sich stark geändert"
+
+#: src/streams/management.rs
+msgid "Local playlist: reselect file permission"
+msgstr "Lokale Wiedergabeliste: Datei erneut auswählen, um sie freizugeben"
+
+#: src/streams/management.rs
+msgid "Network refresh failed"
+msgstr "Aktualisierung über das Netzwerk fehlgeschlagen"
+
+#: src/streams/management.rs
+msgid "Invalid playlist"
+msgstr "Ungültige Wiedergabeliste"
+
+#: src/streams/management.rs
+msgid "Playlist permission unavailable"
+msgstr "Berechtigung für die Wiedergabeliste nicht verfügbar"
+
+#: src/streams/management.rs
+msgid "Refresh storage error"
+msgstr "Speicherfehler bei der Aktualisierung"
+
+#: src/streams/management.rs
+msgid "Refresh unavailable"
+msgstr "Aktualisierung nicht verfügbar"
+
+#: src/streams/management.rs
+msgid "Automatic Refresh"
+msgstr "Automatische Aktualisierung"
+
+#: src/streams/management.rs
+msgid "Off"
+msgstr "Aus"
+
+#: src/streams/management.rs
+msgid "Programme Guide"
+msgstr "Programmführer"
+
+#: src/streams/management.rs
+msgid "Choose the guide for this playlist"
+msgstr "Programmführer für diese Wiedergabeliste auswählen"
+
+#: src/streams/management.rs
+msgid "Set this playlist's own automatic refresh consent and interval"
+msgstr "Automatische Aktualisierung und Intervall für diese Wiedergabeliste festlegen"
+
+#: src/streams/management.rs
+msgid "Guide status unavailable"
+msgstr "Status des Programmführers nicht verfügbar"
+
+#: src/streams/management.rs
+msgid "Allow the replacement playlist to connect to private LAN addresses"
+msgstr "Der neuen Wiedergabeliste Verbindungen zu privaten LAN-Adressen erlauben"
+
+#: src/streams/management.rs
+msgid "Automatic Playlist Refresh"
+msgstr "Automatische Aktualisierung der Wiedergabeliste"
+
+#: src/streams/management.rs
+msgid "Disabled by default. When enabled, this source is checked while Broadcaster runs. An unexpected loss of channels always requires manual review."
+msgstr "Standardmäßig deaktiviert. Wenn aktiviert, wird diese Quelle geprüft, während Broadcaster läuft. Ein unerwarteter Verlust von Sendern muss immer von Hand geprüft werden."
+
+#: src/streams/management.rs
+msgid "Enable automatic refresh for this playlist"
+msgstr "Automatische Aktualisierung für diese Wiedergabeliste aktivieren"
+
+#: src/streams/management.rs
+msgid "Refresh interval (hours, 6–168)"
+msgstr "Aktualisierungsintervall (Stunden, 6–168)"
+
+#: src/streams/management.rs
+msgid "The cached channels are safe. Reselect the file to refresh this source."
+msgstr "Die gespeicherten Sender sind sicher. Wählen Sie die Datei erneut aus, um diese Quelle zu aktualisieren."
+
+#: src/streams/parser.rs
+msgid "playlist body exceeds limit"
+msgstr "die Wiedergabeliste überschreitet die erlaubte Größe"
+
+#: src/streams/parser.rs
+msgid "playlist is not valid UTF-8"
+msgstr "die Wiedergabeliste ist kein gültiges UTF-8"
+
+#: src/streams/parser.rs
+msgid "playlist origin is not a valid HTTP(S) URL"
+msgstr "die Adresse der Wiedergabeliste ist keine gültige HTTP(S)-URL"
+
+#: src/streams/parser.rs
+msgid "playlist contains too many candidate channels"
+msgstr "die Wiedergabeliste enthält zu viele Sendereinträge"
+
+#: src/streams/parser.rs
+msgid "HLS manifest is not an IPTV channel catalogue"
+msgstr "ein HLS-Manifest ist keine IPTV-Senderliste"
+
+#: src/streams/parser.rs
+msgid "playlist contains no playable HTTP(S) channels"
+msgstr "die Wiedergabeliste enthält keine abspielbaren HTTP(S)-Sender"
+
+#: src/streams/service.rs
+msgid "Please reselect the local playlist"
+msgstr "Bitte wählen Sie die lokale Wiedergabeliste erneut aus"
+
+#: src/streams/service.rs
+msgid "Playlist operation cancelled"
+msgstr "Aktion für die Wiedergabeliste abgebrochen"
+
+#: src/streams/service.rs
+msgid "Refresh was declined"
+msgstr "Die Aktualisierung wurde abgelehnt"
+
+#: src/streams/service.rs
+msgid "Playlist data may have changed, but LAN permission was not saved. Retry the permission change; if revocation storage failed, the old grant may remain after restart."
+msgstr "Die Daten der Wiedergabeliste haben sich möglicherweise geändert, aber die LAN-Berechtigung wurde nicht gespeichert. Versuchen Sie die Änderung der Berechtigung erneut. Falls das Speichern des Entzugs fehlgeschlagen ist, kann die alte Freigabe nach einem Neustart weiter gelten."
+
+#: src/streams/service.rs
+msgid "Playlist worker failed"
+msgstr "Der Hintergrundvorgang für die Wiedergabeliste ist fehlgeschlagen"
+
+#: src/streams/storage.rs
+msgid "Invalid imported channel metadata"
+msgstr "Ungültige Metadaten der importierten Sender"
+
+#: src/streams/storage.rs
+msgid "A source with this name already exists"
+msgstr "Eine Quelle mit diesem Namen existiert bereits"
+
+#: src/streams/storage.rs
+msgid "The requested source or channel no longer exists"
+msgstr "Die angeforderte Quelle oder der angeforderte Sender existiert nicht mehr"
+
+#: src/streams/storage.rs
+msgid "The source changed; refresh the preview"
+msgstr "Die Quelle hat sich geändert. Aktualisieren Sie die Vorschau"
+
+#: src/streams/storage.rs
+msgid "Refresh preview no longer matches the candidate"
+msgstr "Die Vorschau der Aktualisierung passt nicht mehr zu den neuen Daten"
+
+#: src/streams/storage.rs
+msgid "Explicit confirmation is required"
+msgstr "Eine ausdrückliche Bestätigung ist erforderlich"
+
+#: src/streams/storage.rs
+msgid "Operation was declined"
+msgstr "Die Aktion wurde abgelehnt"
+
+#: src/streams/storage.rs
+msgid "Unsupported IPTV database version"
+msgstr "Nicht unterstützte Version der IPTV-Datenbank"
+
+#: src/streams/storage.rs
+msgid "IPTV database integrity could not be verified"
+msgstr "Die Integrität der IPTV-Datenbank konnte nicht bestätigt werden"
+
+#: src/streams/storage.rs
+msgid "Private IPTV storage permissions are unsafe"
+msgstr "Die Zugriffsrechte des privaten IPTV-Speichers sind unsicher"
+
+#: src/streams/storage.rs
+msgid "IPTV storage operation failed"
+msgstr "Speichervorgang für IPTV fehlgeschlagen"
+
+#: src/streams/view.blp src/streams/view.rs
+msgid "Show favourites only"
+msgstr "Nur Favoriten anzeigen"
+
+#: src/streams/view.blp src/streams/view.rs
+msgid "Show all channels"
+msgstr "Alle Sender anzeigen"
+
+#: src/streams/view.blp
+msgid "Restore a Backup"
+msgstr "Sicherung wiederherstellen"
+
+#: src/streams/view.rs
+msgid "Unknown time"
+msgstr "Unbekannte Zeit"
+
+#: src/streams/view.rs
+msgid "Guide window incomplete"
+msgstr "Zeitraum im Programmführer unvollständig"
+
+#: src/streams/view.rs
+msgid "Selected programme guide disabled"
+msgstr "Ausgewählter Programmführer deaktiviert"
+
+#: src/streams/view.rs
+msgid "Guide not fetched yet"
+msgstr "Programmführer noch nicht abgerufen"
+
+#: src/streams/view.rs
+msgid "Guide stale; current programme unknown"
+msgstr "Programmführer veraltet; aktuelle Sendung unbekannt"
+
+#: src/streams/view.rs
+msgid "Guide freshness unknown"
+msgstr "Aktualität des Programmführers unbekannt"
+
+#: src/streams/view.rs
+msgid "Guide cache aging; coverage unverified"
+msgstr "Gespeicherter Programmführer altert; Abdeckung ungeprüft"
+
+#: src/streams/view.rs
+msgid "Guide coverage is partial"
+msgstr "Programmführer deckt nur einen Teil ab"
+
+#: src/streams/view.rs
+msgid "Guide has no programme data"
+msgstr "Programmführer enthält keine Programmdaten"
+
+#: src/streams/view.rs
+msgid "Overlapping programme entries; now unknown"
+msgstr "Überlappende Sendungen; aktuelle Sendung unbekannt"
+
+#: src/streams/view.rs
+msgid "Last refresh failed; cached guide"
+msgstr "Letzte Aktualisierung fehlgeschlagen; gespeicherter Programmführer"
+
+#: src/epg/desktop.rs src/streams/editor.rs src/streams/management.rs
+msgid "Cannot open programme data"
+msgstr "Programmdaten können nicht geöffnet werden"
+
+#: src/epg/desktop.rs
+msgid "Programme guide changed or is unavailable"
+msgstr "Der Programmführer hat sich geändert oder ist nicht verfügbar"
+
+#: src/epg/desktop.rs src/streams/management.rs
+msgid "Programme guide worker unavailable"
+msgstr "Der Hintergrundvorgang für Programmführer ist nicht verfügbar"
+
+#: src/epg/desktop.rs
+msgid "Unable to open programme guide configuration"
+msgstr "Die Einstellungen der Programmführer konnten nicht geöffnet werden"
+
+#: src/streams/editor.rs
+msgid "Invalid region code or label"
+msgstr "Ungültiger Regionscode oder ungültige Bezeichnung"
+
+#: src/streams/editor.rs
+msgid "Cannot check selected programme guide"
+msgstr "Der ausgewählte Programmführer kann nicht geprüft werden"
+
+#: src/streams/editor.rs
+msgid "Programme mapping worker unavailable"
+msgstr "Der Hintergrundvorgang für Programmzuordnungen ist nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Imported tvg-id or guide changed. Reopen mapping and reconfirm."
+msgstr "Die importierte tvg-id oder der Programmführer hat sich geändert. Öffnen Sie die Zuordnung erneut und bestätigen Sie sie noch einmal."
+
+#: src/streams/editor.rs
+msgid "Guide target missing or selection changed"
+msgstr "Das Ziel im Programmführer fehlt oder die Auswahl hat sich geändert"
+
+#: src/streams/editor.rs
+msgid "(none)"
+msgstr "(keine)"
+
+#: src/streams/editor.rs
+msgid "Cannot read programme data"
+msgstr "Programmdaten können nicht gelesen werden"
+
+#: src/streams/editor.rs
+msgid "Channel no longer exists"
+msgstr "Der Sender existiert nicht mehr"
+
+#: src/streams/editor.rs
+msgid "Cannot read selected guide"
+msgstr "Der ausgewählte Programmführer kann nicht gelesen werden"
+
+#: src/streams/editor.rs
+msgid "No programme guide selected; configure a guide in Programme Guides"
+msgstr "Kein Programmführer ausgewählt; richten Sie unter „Programmführer“ einen ein"
+
+#: src/streams/editor.rs
+msgid "Selected guide is missing"
+msgstr "Der ausgewählte Programmführer fehlt"
+
+#: src/streams/editor.rs
+msgid "Selected guide is disabled or not yet imported"
+msgstr "Der ausgewählte Programmführer ist deaktiviert oder noch nicht importiert"
+
+#: src/streams/editor.rs
+msgid "Cannot read existing mapping"
+msgstr "Die vorhandene Zuordnung kann nicht gelesen werden"
+
+#: src/streams/editor.rs
+msgid "Programme catalogue unavailable"
+msgstr "Programmverzeichnis nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Programme catalogue exceeds mapping limit"
+msgstr "Das Programmverzeichnis überschreitet die Grenze für Zuordnungen"
+
+#: src/streams/editor.rs
+msgid "Programme catalogue metadata exceeds mapping limit"
+msgstr "Die Metadaten des Programmverzeichnisses überschreiten die Grenze für Zuordnungen"
+
+#: src/streams/editor.rs
+msgid "Cannot finish programme snapshot"
+msgstr "Das Lesen der Programmdaten kann nicht abgeschlossen werden"
+
+#: src/streams/editor.rs
+msgid "Manual target for this stream"
+msgstr "Manuelles Ziel für diesen Stream"
+
+#: src/streams/editor.rs
+msgid "Confirmed shared ID alias"
+msgstr "Bestätigte gemeinsame ID-Zuordnung"
+
+#: src/streams/editor.rs
+msgid "Literal guide ID"
+msgstr "Wörtlich übereinstimmende ID im Programmführer"
+
+#: src/streams/editor.rs
+msgid "Automatically proven identity"
+msgstr "Automatisch nachgewiesener Sender"
+
+#: src/streams/editor.rs
+msgid "No confirmed match"
+msgstr "Keine bestätigte Zuordnung"
+
+#: src/streams/editor.rs
+msgid "exact identity"
+msgstr "genau derselbe Sender"
+
+#: src/streams/editor.rs
+msgid "same broadcaster and exact displayed name (review variant)"
+msgstr "dieselbe Sendermarke und genau derselbe Anzeigename (Variante prüfen)"
+
+#: src/streams/editor.rs
+msgid "Programme picker worker unavailable"
+msgstr "Der Hintergrundvorgang für die Programmauswahl ist nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Search input too long"
+msgstr "Der Suchtext ist zu lang"
+
+#: src/streams/editor.rs
+msgid "Cannot search guide channels"
+msgstr "Die Sender des Programmführers können nicht durchsucht werden"
+
+#: src/streams/editor.rs
+msgid "Programme search worker unavailable"
+msgstr "Der Hintergrundvorgang für die Programmsuche ist nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Channel, guide or binding changed; reopen mapping"
+msgstr "Sender, Programmführer oder Zuordnung haben sich geändert; öffnen Sie die Zuordnung erneut"
+
+#: src/streams/editor.rs
+msgid "Programme save worker unavailable"
+msgstr "Der Hintergrundvorgang zum Speichern ist nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Two guide review tasks are already active"
+msgstr "Es laufen bereits zwei Prüfungen von Programmführern"
+
+#: src/streams/editor.rs
+msgid "Quality variant — review only"
+msgstr "Qualitätsvariante — nur zur Prüfung"
+
+#: src/streams/editor.rs
+msgid "Regional schedule — verify individually"
+msgstr "Regionales Programm — einzeln prüfen"
+
+#: src/streams/editor.rs
+msgid "Language variant — verify individually"
+msgstr "Sprachvariante — einzeln prüfen"
+
+#: src/streams/editor.rs
+msgid "Time-shifted feed — verify individually"
+msgstr "Zeitversetzter Sender — einzeln prüfen"
+
+#: src/streams/editor.rs
+msgid "Distribution/provider — verify individually"
+msgstr "Verbreitungsweg/Anbieter — einzeln prüfen"
+
+#: src/streams/editor.rs
+msgid "Unknown feed — verify individually"
+msgstr "Unbekannte Variante — einzeln prüfen"
+
+#: src/streams/editor.rs
+msgid "Name similarity is not an alias identity"
+msgstr "Ein ähnlicher Name belegt nicht denselben Sender"
+
+#: src/streams/editor.rs
+msgid "Review rows"
+msgstr "Einträge zur Prüfung"
+
+#: src/streams/editor.rs
+msgid "selected"
+msgstr "ausgewählt"
+
+#: src/streams/editor.rs
+msgid "Current rows"
+msgstr "Aktuelle Einträge"
+
+#: src/streams/editor.rs
+msgid "Manual exclusions"
+msgstr "Manuelle Ausnahmen"
+
+#: src/streams/editor.rs
+msgid "Not automatically mapped. Confirmation creates a guide-scoped alias for the original case-sensitive ID, including future same-ID streams."
+msgstr "Nicht automatisch zugeordnet. Eine Bestätigung erstellt für diesen Programmführer eine Zuordnung der ursprünglichen ID (Groß-/Kleinschreibung beachten). Sie gilt auch für künftige Streams mit derselben ID."
+
+#: src/streams/editor.rs
+msgid "Read-only name hints"
+msgstr "Namenshinweise (nur lesen)"
+
+#: src/streams/editor.rs
+msgid " (additional hints not loaded; narrow the playlist)"
+msgstr " (weitere Hinweise nicht geladen; grenzen Sie die Wiedergabeliste ein)"
+
+#: src/streams/editor.rs
+msgid "Choose one hint to inspect, then confirm only that stream"
+msgstr "Wählen Sie einen Hinweis zur Prüfung aus und bestätigen Sie dann nur diesen Stream"
+
+#: src/streams/editor.rs
+msgid "Original M3U tvg-id"
+msgstr "Ursprüngliche tvg-id der M3U-Datei"
+
+#: src/streams/editor.rs
+msgid "Playlist channel name"
+msgstr "Sendername in der Wiedergabeliste"
+
+#: src/streams/editor.rs
+msgid "Complete XMLTV ID"
+msgstr "Vollständige XMLTV-ID"
+
+#: src/streams/editor.rs
+msgid "XMLTV channel name"
+msgstr "XMLTV-Sendername"
+
+#: src/streams/editor.rs
+msgid "Selected guide"
+msgstr "Ausgewählter Programmführer"
+
+#: src/streams/editor.rs
+msgid "Inspect exact target for THIS stream only"
+msgstr "Genaues Ziel NUR für diesen Stream prüfen"
+
+#: src/streams/editor.rs
+msgid "Programme data unavailable"
+msgstr "Programmdaten nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Unable to read programme data"
+msgstr "Programmdaten konnten nicht gelesen werden"
+
+#: src/streams/editor.rs
+msgid "Guide disabled or not imported yet"
+msgstr "Programmführer deaktiviert oder noch nicht importiert"
+
+#: src/streams/editor.rs
+msgid "Review cancelled"
+msgstr "Prüfung abgebrochen"
+
+#: src/streams/editor.rs
+msgid "Review memory or row budget exceeded"
+msgstr "Die Prüfung überschreitet die Grenze für Speicher oder Einträge"
+
+#: src/streams/editor.rs
+msgid "Unable to read guide revision"
+msgstr "Der Stand des Programmführers konnte nicht gelesen werden"
+
+#: src/streams/editor.rs
+msgid "Unable to finish guide review"
+msgstr "Die Prüfung des Programmführers konnte nicht abgeschlossen werden"
+
+#: src/streams/editor.rs
+msgid "Candidate or guide state changed; reopen the review"
+msgstr "Vorschlag oder Programmführer haben sich geändert; öffnen Sie die Prüfung erneut"
+
+#: src/streams/editor.rs
+msgid "Mapping state changed or write failed; no partial batch was saved"
+msgstr "Die Zuordnungen haben sich geändert oder das Speichern ist fehlgeschlagen; es wurde nichts teilweise gespeichert"
+
+#: src/streams/editor.rs
+msgid "Mappings saved"
+msgstr "Zuordnungen gespeichert"
+
+#: src/streams/editor.rs
+msgid "Your confirmed aliases were saved. Same-session undo is available only while nothing relevant has changed."
+msgstr "Ihre bestätigten Zuordnungen wurden gespeichert. Sie können sie nur in dieser Sitzung rückgängig machen und nur, solange sich nichts Wesentliches geändert hat."
+
+#: src/streams/editor.rs
+msgid "Undo this batch"
+msgstr "Diese Zuordnungen rückgängig machen"
+
+#: src/streams/editor.rs
+msgid "Programme database unavailable"
+msgstr "Programmdatenbank nicht verfügbar"
+
+#: src/streams/editor.rs
+msgid "Undo refused: mappings or guide state changed"
+msgstr "Rückgängigmachen abgelehnt: Zuordnungen oder Programmführer haben sich geändert"
+
+#: src/streams/editor.rs
+msgid "Confirm programme mappings"
+msgstr "Programmzuordnungen bestätigen"
+
+#: src/streams/editor.rs
+msgid "Distinct original IPTV ID alias keys"
+msgstr "Verschiedene ursprüngliche IPTV-IDs"
+
+#: src/streams/editor.rs
+msgid "Currently selected-guide rows"
+msgstr "Einträge mit dem ausgewählten Programmführer"
+
+#: src/streams/editor.rs
+msgid "Manual mapping exclusions"
+msgstr "Ausnahmen durch manuelle Zuordnung"
+
+#: src/streams/editor.rs
+msgid "Rows selecting other guides"
+msgstr "Einträge mit anderen Programmführern"
+
+#: src/streams/editor.rs
+msgid "Each guide-scoped alias can also affect FUTURE imported rows with exactly the same case-sensitive tvg-id. No inferred mapping is activated without your approval."
+msgstr "Jede Zuordnung für diesen Programmführer kann auch KÜNFTIG importierte Einträge mit genau derselben tvg-id (Groß-/Kleinschreibung beachten) betreffen. Ohne Ihre Zustimmung wird keine vermutete Zuordnung aktiv."
+
+#: src/streams/editor.rs
+msgid "additional aliases included in the batch"
+msgstr "weitere Zuordnungen sind enthalten"
+
+#: src/streams/editor.rs
+msgid "Confirm and apply all listed aliases"
+msgstr "Alle aufgeführten Zuordnungen bestätigen und anwenden"
+
+#: src/streams/editor.rs
+msgid "Back without changes"
+msgstr "Ohne Änderungen zurück"
+
+#: src/streams/editor.rs
+msgid "Review suggested programme mappings"
+msgstr "Vorgeschlagene Programmzuordnungen prüfen"
+
+#: src/streams/editor.rs
+msgid "Candidates are NOT confirmed matches. Verify complete XMLTV IDs, feed/region warnings and cross-playlist effects before approving."
+msgstr "Vorschläge sind KEINE bestätigten Zuordnungen. Prüfen Sie vor der Zustimmung die vollständigen XMLTV-IDs, die Hinweise zu Varianten und Regionen und die Auswirkungen auf andere Wiedergabelisten."
+
+#: src/streams/editor.rs
+msgid "Building selected-guide index…"
+msgstr "Verzeichnis des ausgewählten Programmführers wird erstellt…"
+
+#: src/streams/editor.rs
+msgid "Previous page"
+msgstr "Vorherige Seite"
+
+#: src/streams/editor.rs
+msgid "Next page"
+msgstr "Nächste Seite"
+
+#: src/streams/editor.rs
+msgid "Preview selected aliases"
+msgstr "Vorschau der ausgewählten Zuordnungen"
+
+#: src/streams/editor.rs
+msgid "Inspect name-only hints"
+msgstr "Reine Namenshinweise ansehen"
+
+#: src/streams/editor.rs
+msgid "Unknown local time"
+msgstr "Unbekannte Ortszeit"
+
+#: src/streams/editor.rs
+msgid "Guide import time is in the future; freshness unknown"
+msgstr "Die Importzeit des Programmführers liegt in der Zukunft; Aktualität unbekannt"
+
+#: src/streams/editor.rs
+msgid "Guide is stale (over 3 days); check refresh status before trusting schedules"
+msgstr "Der Programmführer ist veraltet (über 3 Tage); prüfen Sie den Aktualisierungsstatus, bevor Sie sich auf die Sendezeiten verlassen"
+
+#: src/streams/editor.rs
+msgid "Guide is aging (over 36 hours); schedules may be incomplete"
+msgstr "Der Programmführer altert (über 36 Stunden); Sendezeiten können unvollständig sein"
+
+#: src/streams/editor.rs
+msgid "Guide recently imported; schedule completeness is not guaranteed"
+msgstr "Der Programmführer wurde kürzlich importiert; vollständige Sendezeiten sind nicht garantiert"
+
+#: src/streams/editor.rs
+msgid "Last successful import (local)"
+msgstr "Letzter erfolgreicher Import (Ortszeit)"
+
+#: src/streams/editor.rs
+msgid "Selected playlist rows"
+msgstr "Einträge der ausgewählten Wiedergabeliste"
+
+#: src/streams/editor.rs
+msgid "Manual/confirmed"
+msgstr "Manuell/bestätigt"
+
+#: src/streams/editor.rs
+msgid "Exact IDs"
+msgstr "Genaue IDs"
+
+#: src/streams/editor.rs
+msgid "Feed candidates for review"
+msgstr "Varianten zur Prüfung"
+
+#: src/streams/editor.rs
+msgid "Name-only hints (not aliasable)"
+msgstr "Reine Namenshinweise (nicht zuordenbar)"
+
+#: src/streams/editor.rs
+msgid "Ambiguous"
+msgstr "Mehrdeutig"
+
+#: src/streams/editor.rs
+msgid "Unmatched"
+msgstr "Nicht zugeordnet"
+
+#: src/streams/editor.rs
+msgid "Missing imported IDs"
+msgstr "Ohne importierte ID"
+
+#: src/streams/editor.rs
+msgid "Select at least one proposed ID to preview."
+msgstr "Wählen Sie mindestens eine vorgeschlagene ID für die Vorschau aus."
+
+#: src/streams/management.rs
+msgid "Invalid region (maximum 64 code / 128 label bytes)"
+msgstr "Ungültige Region (höchstens 64 Byte für den Code / 128 Byte für die Bezeichnung)"
+
+#: src/streams/management.rs
+msgid "Cannot read programme guide selection"
+msgstr "Die Auswahl des Programmführers kann nicht gelesen werden"
+
+#: src/streams/management.rs
+msgid "Cannot read shared guide"
+msgstr "Der gemeinsame Programmführer kann nicht gelesen werden"
+
+#: src/streams/management.rs
+msgid "Cannot enumerate programme guides"
+msgstr "Die Programmführer können nicht aufgelistet werden"
+
+#: src/streams/management.rs
+msgid "Cannot calculate programme coverage"
+msgstr "Die Abdeckung des Programms kann nicht berechnet werden"
+
+#: src/streams/management.rs
+msgid "Playlist guide selection unavailable"
+msgstr "Die Auswahl des Programmführers für die Wiedergabeliste ist nicht verfügbar"
+
+#: src/streams/management.rs
+msgid "Cannot finalize programme guide read"
+msgstr "Das Lesen der Programmführer kann nicht abgeschlossen werden"
+
+#: src/streams/management.rs
+msgid "Invalid system clock"
+msgstr "Ungültige Systemuhr"
+
+#: src/streams/management.rs
+msgid "Guide selection changed; close and reopen to review before applying"
+msgstr "Die Auswahl des Programmführers hat sich geändert. Schließen Sie den Dialog und öffnen Sie ihn erneut, um sie vor dem Anwenden zu prüfen."
+
+#: src/streams/management.rs
+msgid "Programme guide selection changed or unavailable"
+msgstr "Die Auswahl des Programmführers hat sich geändert oder ist nicht verfügbar"
+
+#: src/streams/view.rs
+msgid "The favourites view could not be changed"
+msgstr "Die Favoritenansicht konnte nicht geändert werden"
+
+#: src/streams/view.rs
+msgid "The favourite could not be saved"
+msgstr "Der Favorit konnte nicht gespeichert werden"
+
+#: src/streams/view.rs
+msgid "The filter choices could not be updated"
+msgstr "Die Filteroptionen konnten nicht aktualisiert werden"
+
+#: src/streams/view.rs
+msgid "Unavailable source"
+msgstr "Nicht verfügbare Quelle"
+
+#: src/streams/view.rs
+msgid "Add to favourites"
+msgstr "Zu Favoriten hinzufügen"
+
+#: src/streams/view.rs
+msgid "Remove from favourites"
+msgstr "Aus Favoriten entfernen"
+
+#: src/streams/view.rs
+msgid "Programme information updating"
+msgstr "Programminformationen werden aktualisiert"
+
+#: src/streams/view.rs
+msgid "Programme lookup busy; retrying"
+msgstr "Programmabfrage ausgelastet; neuer Versuch folgt"
+
+#: src/streams/view.rs
+msgid "Programme information unavailable"
+msgstr "Programminformationen nicht verfügbar"
+
+#: src/streams/view.rs
+msgid "No programme guide selected"
+msgstr "Kein Programmführer ausgewählt"
+
+#: src/streams/view.rs
+msgid "Guide not fetched or unavailable"
+msgstr "Programmführer nicht abgerufen oder nicht verfügbar"
+
+#: src/streams/view.rs
+msgid "No matching programme guide channel"
+msgstr "Kein passender Sender im Programmführer"
+
+#: src/streams/view.rs
+msgid "Ambiguous channel mapping"
+msgstr "Mehrdeutige Senderzuordnung"
+
+#: src/streams/view.rs
+msgid "Saved guide channel is missing"
+msgstr "Der gespeicherte Sender fehlt im Programmführer"
+
+#: src/streams/view.rs
+msgid "Name suggestions unavailable for this guide"
+msgstr "Namensvorschläge für diesen Programmführer nicht verfügbar"
+
+#: src/streams/view.rs
+msgid "Possible name match — not confirmed"
+msgstr "Möglicher Namenstreffer — nicht bestätigt"
+
+#: src/streams/view.rs
+msgid "Now"
+msgstr "Jetzt"
+
+#: src/streams/view.rs
+msgid "The channel could not be loaded for playback"
+msgstr "Der Sender konnte nicht für die Wiedergabe geladen werden"
+
+#: src/streams/view.rs
+msgid "The channel has changed. Select it again."
+msgstr "Der Sender hat sich geändert. Wählen Sie ihn erneut aus."

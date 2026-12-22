@@ -225,6 +225,22 @@ impl TvSettings {
         }
     }
 
+    /// `row` offers high, medium and low quality, in this order.
+    pub fn bind_default_playback_quality(&self, row: &adw::ComboRow) {
+        const VALUES: [&str; 3] = ["high", "medium", "low"];
+        self.0
+            .bind("default-playback-quality", row, "selected")
+            .mapping(|value, _| {
+                let index = VALUES.iter().position(|v| Some(*v) == value.str())?;
+                Some(u32::try_from(index).ok()?.to_value())
+            })
+            .set_mapping(|selected, _| {
+                let index = usize::try_from(selected.get::<u32>().ok()?).ok()?;
+                Some(VALUES.get(index)?.to_variant())
+            })
+            .build();
+    }
+
     connect_setting!(connect_live_channels_changed, "live-channels");
     connect_setting!(connect_mpv_arguments_changed, "mpv-arguments");
     connect_setting!(connect_video_player_name_changed, "video-player-name");

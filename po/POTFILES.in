@@ -41,7 +41,6 @@ src/preferences/mpv_arguments.rs
 src/settings.rs
 src/streams/editor.rs
 src/streams/facet_picker.rs
-src/streams/facet_picker.rs
 src/streams/management.rs
 src/streams/view.blp
 src/streams/view.rs
@@ -49,3 +48,8 @@ src/utils.rs
 src/window.blp
 src/window.rs
 src/zapp.rs
+src/epg/desktop.rs
+src/streams/fetch.rs
+src/streams/parser.rs
+src/streams/service.rs
+src/streams/storage.rs

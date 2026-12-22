@@ -17,7 +17,7 @@ use crate::{
         },
         view::TvStreamsView,
     },
-    utils::spawn,
+    utils::{spawn, N_},
 };
 
 fn mode_picker(current: FacetMode) -> gtk::DropDown {
@@ -175,7 +175,7 @@ fn filled_region(code: &str, label: &str) -> Result<Region, &'static str> {
     };
     value
         .validate()
-        .map_err(|_| "Invalid region code or label")?;
+        .map_err(|_| N_("Invalid region code or label"))?;
     Ok(value)
 }
 
@@ -649,12 +649,12 @@ async fn effective_row_guide(row_id: String) -> Result<Option<String>, &'static 
             use crate::epg::bindings::selected_guide_for_row;
             let conn = super::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Cannot open programme data")?;
+                .map_err(|_| N_("Cannot open programme data"))?;
             selected_guide_for_row(&conn, &row_id)
-                .map_err(|_| "Cannot check selected programme guide")
+                .map_err(|_| N_("Cannot check selected programme guide"))
         })
         .await
-        .map_err(|_| "Programme mapping worker unavailable")?
+        .map_err(|_| N_("Programme mapping worker unavailable"))?
     })
     .await
 }
@@ -700,7 +700,7 @@ async fn save_epg_mapping(
             };
             let mut conn = super::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Cannot open programme data")?;
+                .map_err(|_| N_("Cannot open programme data"))?;
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |t| t.as_secs() as i64);
@@ -771,14 +771,14 @@ async fn save_epg_mapping(
             };
             result.map_err(|_| {
                 if matches!(action, MappingAction::ExactAlias | MappingAction::SuggestedRow) {
-                    "Imported tvg-id or guide changed. Reopen mapping and reconfirm."
+                    N_("Imported tvg-id or guide changed. Reopen mapping and reconfirm.")
                 } else {
-                    "Guide target missing or selection changed"
+                    N_("Guide target missing or selection changed")
                 }
             })
         })
         .await
-        .map_err(|_| "Programme mapping worker unavailable")?
+        .map_err(|_| N_("Programme mapping worker unavailable"))?
     })
     .await
 }
@@ -829,7 +829,7 @@ fn confirm_epg_mapping(
                     .imported_tvg
                     .as_deref()
                     .filter(|id| !id.is_empty())
-                    .unwrap_or("(none)"),
+                    .unwrap_or(&gettext("(none)")),
                 gettext("Guide"),
                 choice.source_name,
                 gettext("Full XMLTV ID (case-sensitive)"),
@@ -980,43 +980,43 @@ async fn load_card_mapping_data(row_id: String) -> Result<CardMappingData, &'sta
         tokio::task::spawn_blocking(move || {
             use crate::epg::{bindings::selected_guide_for_row, matching};
             use rusqlite::{params, OptionalExtension};
-            let mut conn = super::storage::Storage::new().connect().map_err(|_| "Cannot open programme data")?;
+            let mut conn = super::storage::Storage::new().connect().map_err(|_| N_("Cannot open programme data"))?;
             // Hold a single consistent SQLite read snapshot across row,
             // effective guide, source revision, overrides and catalogue.
-            let tx = conn.transaction().map_err(|_| "Cannot read programme data")?;
+            let tx = conn.transaction().map_err(|_| N_("Cannot read programme data"))?;
             let row: Option<(String, Option<String>, String, i64)> = tx.query_row(
                 "SELECT c.source_id,c.tvg_id,COALESCE(o.display_name_override,c.imported_name),s.revision
                  FROM iptv_channels c JOIN iptv_sources s ON s.id=c.source_id
                  LEFT JOIN iptv_channel_overrides o ON o.channel_id=c.id
                  WHERE c.id=?1 AND c.is_present=1 AND s.enabled=1",
                 [&row_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
-            ).optional().map_err(|_| "Channel no longer exists")?;
+            ).optional().map_err(|_| N_("Channel no longer exists"))?;
             let Some((playlist_id, tvg_id, effective_name, playlist_revision)) = row else {
-                return Err("Channel no longer exists");
+                return Err(N_("Channel no longer exists"));
             };
             let guide_id = selected_guide_for_row(&tx, &row_id)
-                .map_err(|_| "Cannot read selected guide")?
-                .ok_or("No programme guide selected; configure a guide in Programme Guides")?;
+                .map_err(|_| N_("Cannot read selected guide"))?
+                .ok_or(N_("No programme guide selected; configure a guide in Programme Guides"))?;
             let source: Option<(String, i64, Option<i64>, i64)> = tx.query_row(
                 "SELECT name,enabled,last_success_at,updated_at FROM epg_sources WHERE id=?1",
                 [&guide_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
-            ).optional().map_err(|_| "Cannot read selected guide")?;
+            ).optional().map_err(|_| N_("Cannot read selected guide"))?;
             let Some((guide_name, enabled, imported, guide_revision)) = source else {
-                return Err("Selected guide is missing");
+                return Err(N_("Selected guide is missing"));
             };
             if enabled != 1 || imported.is_none() {
-                return Err("Selected guide is disabled or not yet imported");
+                return Err(N_("Selected guide is disabled or not yet imported"));
             }
             let imported = imported.expect("checked imported");
             let prior_row_target: Option<String> = tx.query_row(
                 "SELECT guide_channel_id FROM epg_channel_overrides WHERE iptv_channel_id=?1",
                 [&row_id], |r| r.get(0),
-            ).optional().map_err(|_| "Cannot read existing mapping")?;
+            ).optional().map_err(|_| N_("Cannot read existing mapping"))?;
             let prior_alias_target: Option<String> = tx.query_row(
                 "SELECT guide_channel_id FROM epg_global_id_aliases
                  WHERE guide_source_id=?1 AND iptv_tvg_id=?2",
                 params![guide_id, tvg_id], |r| r.get(0),
-            ).optional().map_err(|_| "Cannot read existing mapping")?;
+            ).optional().map_err(|_| N_("Cannot read existing mapping"))?;
 
             // Entire selected-guide channel METADATA only; never programme
             // bodies, provider endpoints, streaming URLs or credentials.
@@ -1025,33 +1025,33 @@ async fn load_card_mapping_data(row_id: String) -> Result<CardMappingData, &'sta
             let mut stmt = tx.prepare(
                 "SELECT channel_id,display_name FROM epg_channels
                  WHERE source_id=?1 ORDER BY channel_id LIMIT 100001",
-            ).map_err(|_| "Programme catalogue unavailable")?;
-            let mut rows = stmt.query([&guide_id]).map_err(|_| "Programme catalogue unavailable")?;
+            ).map_err(|_| N_("Programme catalogue unavailable"))?;
+            let mut rows = stmt.query([&guide_id]).map_err(|_| N_("Programme catalogue unavailable"))?;
             let mut channels = Vec::new();
             let mut bytes = 0usize;
-            while let Some(row) = rows.next().map_err(|_| "Programme catalogue unavailable")? {
-                if channels.len() >= MAX_ROWS { return Err("Programme catalogue exceeds mapping limit"); }
-                let id: String = row.get(0).map_err(|_| "Programme catalogue unavailable")?;
-                let name: String = row.get(1).map_err(|_| "Programme catalogue unavailable")?;
+            while let Some(row) = rows.next().map_err(|_| N_("Programme catalogue unavailable"))? {
+                if channels.len() >= MAX_ROWS { return Err(N_("Programme catalogue exceeds mapping limit")); }
+                let id: String = row.get(0).map_err(|_| N_("Programme catalogue unavailable"))?;
+                let name: String = row.get(1).map_err(|_| N_("Programme catalogue unavailable"))?;
                 bytes = bytes.saturating_add(id.len()).saturating_add(name.len());
-                if bytes > MAX_META_BYTES { return Err("Programme catalogue metadata exceeds mapping limit"); }
+                if bytes > MAX_META_BYTES { return Err(N_("Programme catalogue metadata exceeds mapping limit")); }
                 channels.push(crate::epg::model::GuideChannel {
                     source_id: guide_id.clone(), channel_id: id, display_name: name,
                 });
             }
             drop(rows);
             drop(stmt);
-            tx.commit().map_err(|_| "Cannot finish programme snapshot")?;
+            tx.commit().map_err(|_| N_("Cannot finish programme snapshot"))?;
             let existing = if let Some(target) = prior_row_target.as_ref() {
-                format!("Manual target for this stream: {target}")
+                format!("{}: {target}", gettext("Manual target for this stream"))
             } else if let Some(target) = prior_alias_target.as_ref() {
-                format!("Confirmed shared ID alias: {target}")
+                format!("{}: {target}", gettext("Confirmed shared ID alias"))
             } else if let Some(target) = tvg_id.as_ref().filter(|id| channels.iter().any(|ch| &ch.channel_id == *id)) {
-                format!("Literal guide ID: {target}")
+                format!("{}: {target}", gettext("Literal guide ID"))
             } else if let Some(target) = tvg_id.as_deref()
                 .and_then(|id| matching::automatic_identity_target(id, &guide_id, &channels)) {
-                format!("Automatically proven identity: {target}")
-            } else { "No confirmed match".to_owned() };
+                format!("{}: {target}", gettext("Automatically proven identity"))
+            } else { gettext("No confirmed match") };
 
             // Same-broadcaster gate BEFORE relevance. Names alone are not
             // station identity and are never allowed to suggest another brand.
@@ -1061,7 +1061,7 @@ async fn load_card_mapping_data(row_id: String) -> Result<CardMappingData, &'sta
             for (candidate, kind) in plausible {
                 if let Some(ch) = channels.iter().find(|c| c.channel_id == candidate
                     && matching::corroborated_auto_identity(original, kind, c)) {
-                    suggestions.push((candidate, format!("{} — exact identity ({kind:?})", ch.display_name)));
+                    suggestions.push((candidate, format!("{} — {}", ch.display_name, gettext("exact identity"))));
                 }
             }
             // Additional human-only exact-name suggestions MUST have a literal
@@ -1081,7 +1081,7 @@ async fn load_card_mapping_data(row_id: String) -> Result<CardMappingData, &'sta
                         && guide_key == name_key
                         && !suggestions.iter().any(|s| s.0 == ch.channel_id) {
                         suggestions.push((ch.channel_id.clone(),
-                            format!("{} — same broadcaster and exact displayed name (review variant)",ch.display_name)));
+                            format!("{} — {}", ch.display_name, gettext("same broadcaster and exact displayed name (review variant)"))));
                     }
                 }
             }
@@ -1094,7 +1094,7 @@ async fn load_card_mapping_data(row_id: String) -> Result<CardMappingData, &'sta
                 },
                 guide_name, existing, suggestions,
             })
-        }).await.map_err(|_| "Programme picker worker unavailable")?
+        }).await.map_err(|_| N_("Programme picker worker unavailable"))?
     }).await
 }
 
@@ -1107,11 +1107,11 @@ async fn search_card_guide(
         tokio::task::spawn_blocking(move || {
             use rusqlite::params;
             if typed.len() > 128 || typed.chars().any(char::is_control) || page > 5000 {
-                return Err("Search input too long");
+                return Err(N_("Search input too long"));
             }
             let conn = super::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Cannot open programme data")?;
+                .map_err(|_| N_("Cannot open programme data"))?;
             let mut stmt = conn
                 .prepare(
                     "SELECT channel_id,display_name FROM epg_channels
@@ -1119,18 +1119,18 @@ async fn search_card_guide(
                      OR instr(lower(display_name),lower(?2))>0)
                  ORDER BY channel_id LIMIT 31 OFFSET ?3",
                 )
-                .map_err(|_| "Cannot search guide channels")?;
+                .map_err(|_| N_("Cannot search guide channels"))?;
             let results = stmt
                 .query_map(params![guide, typed, page.saturating_mul(30)], |r| {
                     Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
                 })
-                .map_err(|_| "Cannot search guide channels")?
+                .map_err(|_| N_("Cannot search guide channels"))?
                 .collect::<rusqlite::Result<Vec<_>>>()
-                .map_err(|_| "Cannot search guide channels")?;
+                .map_err(|_| N_("Cannot search guide channels"))?;
             Ok(results)
         })
         .await
-        .map_err(|_| "Programme search worker unavailable")?
+        .map_err(|_| N_("Programme search worker unavailable"))?
     })
     .await
 }
@@ -1155,7 +1155,7 @@ fn card_picker_apply(
             let result: Result<(), &'static str> = crate::utils::tokio(async move {
                 tokio::task::spawn_blocking(move || {
                     let mut conn = super::storage::Storage::new().connect()
-                        .map_err(|_| "Cannot open programme data")?;
+                        .map_err(|_| N_("Cannot open programme data"))?;
                     let at = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |d| d.as_secs() as i64);
@@ -1163,8 +1163,8 @@ fn card_picker_apply(
                         &mut conn,
                         crate::epg::bindings::ConfirmedRowMapping::after_user_confirmation_for_this_stream(),
                         &expected, &exact_target, at,
-                    ).map_err(|_| "Channel, guide or binding changed; reopen mapping")
-                }).await.map_err(|_| "Programme save worker unavailable")?
+                    ).map_err(|_| N_("Channel, guide or binding changed; reopen mapping"))
+                }).await.map_err(|_| N_("Programme save worker unavailable"))?
             }).await;
             match result {
                 Ok(()) => {
@@ -2322,19 +2322,23 @@ fn guide_work_permit() -> Result<tokio::sync::OwnedSemaphorePermit, &'static str
     GATE.get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(2)))
         .clone()
         .try_acquire_owned()
-        .map_err(|_| "Two guide review tasks are already active")
+        .map_err(|_| N_("Two guide review tasks are already active"))
 }
 
 fn review_reason(reason: crate::epg::candidates::CandidateReason) -> &'static str {
     use crate::epg::candidates::{CandidateReason, FeedClass};
     match reason {
-        CandidateReason::Feed(FeedClass::Quality) => "Quality variant — review only",
-        CandidateReason::Feed(FeedClass::Region) => "Regional schedule — verify individually",
-        CandidateReason::Feed(FeedClass::Language) => "Language variant — verify individually",
-        CandidateReason::Feed(FeedClass::TimeShift) => "Time-shifted feed — verify individually",
-        CandidateReason::Feed(FeedClass::Provider) => "Distribution/provider — verify individually",
-        CandidateReason::Feed(FeedClass::Unknown) => "Unknown feed — verify individually",
-        CandidateReason::NameOnly => "Name similarity is not an alias identity",
+        CandidateReason::Feed(FeedClass::Quality) => N_("Quality variant — review only"),
+        CandidateReason::Feed(FeedClass::Region) => N_("Regional schedule — verify individually"),
+        CandidateReason::Feed(FeedClass::Language) => N_("Language variant — verify individually"),
+        CandidateReason::Feed(FeedClass::TimeShift) => {
+            N_("Time-shifted feed — verify individually")
+        }
+        CandidateReason::Feed(FeedClass::Provider) => {
+            N_("Distribution/provider — verify individually")
+        }
+        CandidateReason::Feed(FeedClass::Unknown) => N_("Unknown feed — verify individually"),
+        CandidateReason::NameOnly => N_("Name similarity is not an alias identity"),
     }
 }
 
@@ -2430,7 +2434,7 @@ fn populate_read_only_name_hints_page(
             hint.original_tvg_id
                 .as_deref()
                 .filter(|id| !id.is_empty())
-                .unwrap_or("(none)"),
+                .unwrap_or(&gettext("(none)")),
             gettext("Playlist channel name"),
             hint.imported_name,
             gettext("Complete XMLTV ID"),
@@ -2478,21 +2482,21 @@ async fn compute_guide_review(
             let _permit = permit;
             let mut conn = super::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Programme data unavailable")?;
+                .map_err(|_| N_("Programme data unavailable"))?;
             // Reuse the existing candidate review's coherent transaction;
             // capture selected-guide revision BEFORE ending the same read
             // snapshot. Never read a later revision for older suggestions.
             let tx = conn
                 .transaction()
-                .map_err(|_| "Unable to read programme data")?;
+                .map_err(|_| N_("Unable to read programme data"))?;
             let review = crate::epg::candidates::review_in_transaction(&tx, &guide, &cancel)
                 .map_err(|error| {
                     use crate::epg::candidates::ReviewLoadError;
                     match error {
-                        ReviewLoadError::Unavailable => "Guide disabled or not imported yet",
-                        ReviewLoadError::Cancelled => "Review cancelled",
-                        ReviewLoadError::TooLarge => "Review memory or row budget exceeded",
-                        ReviewLoadError::Storage => "Unable to read programme data",
+                        ReviewLoadError::Unavailable => N_("Guide disabled or not imported yet"),
+                        ReviewLoadError::Cancelled => N_("Review cancelled"),
+                        ReviewLoadError::TooLarge => N_("Review memory or row budget exceeded"),
+                        ReviewLoadError::Storage => N_("Unable to read programme data"),
                     }
                 })?;
             let revision: i64 = tx
@@ -2501,12 +2505,13 @@ async fn compute_guide_review(
                     [&guide],
                     |row| row.get(0),
                 )
-                .map_err(|_| "Unable to read guide revision")?;
-            tx.commit().map_err(|_| "Unable to finish guide review")?;
+                .map_err(|_| N_("Unable to read guide revision"))?;
+            tx.commit()
+                .map_err(|_| N_("Unable to finish guide review"))?;
             Ok((review, revision))
         })
         .await
-        .map_err(|_| "Programme mapping worker unavailable")?
+        .map_err(|_| N_("Programme mapping worker unavailable"))?
     })
     .await
 }
@@ -2522,14 +2527,14 @@ async fn prepare_guide_bulk(
             let _permit = permit;
             let mut conn = super::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Programme data unavailable")?;
+                .map_err(|_| N_("Programme data unavailable"))?;
             // Match validation, impact and the fingerprint now share one
             // consistent SQLite read transaction (no TOCTOU gap).
             crate::epg::bulk::preview_discovered_bulk(&mut conn, &guide, &choices, &cancel)
-                .map_err(|_| "Candidate or guide state changed; reopen the review")
+                .map_err(|_| N_("Candidate or guide state changed; reopen the review"))
         })
         .await
-        .map_err(|_| "Programme mapping worker unavailable")?
+        .map_err(|_| N_("Programme mapping worker unavailable"))?
     })
     .await
 }
@@ -2544,7 +2549,7 @@ async fn commit_guide_bulk(
             let _permit = permit;
             let mut conn = super::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Programme data unavailable")?;
+                .map_err(|_| N_("Programme data unavailable"))?;
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |value| value.as_secs() as i64);
@@ -2555,10 +2560,10 @@ async fn commit_guide_bulk(
                 at,
                 &cancel,
             )
-            .map_err(|_| "Mapping state changed or write failed; no partial batch was saved")
+            .map_err(|_| N_("Mapping state changed or write failed; no partial batch was saved"))
         })
         .await
-        .map_err(|_| "Programme mapping worker unavailable")?
+        .map_err(|_| N_("Programme mapping worker unavailable"))?
     })
     .await
 }
@@ -2626,12 +2631,12 @@ fn present_bulk_undo(
                         tokio::task::spawn_blocking(move || {
                             let mut conn = super::storage::Storage::new()
                                 .connect()
-                                .map_err(|_| "Programme database unavailable")?;
+                                .map_err(|_| N_("Programme database unavailable"))?;
                             crate::epg::bulk::undo_same_session(&mut conn, token, &cancelled)
-                                .map_err(|_| "Undo refused: mappings or guide state changed")
+                                .map_err(|_| N_("Undo refused: mappings or guide state changed"))
                         })
                         .await
-                        .map_err(|_| "Programme mapping worker unavailable")?
+                        .map_err(|_| N_("Programme mapping worker unavailable"))?
                     })
                     .await;
                     match result {
