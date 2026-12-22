@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: CC0-1.0 -->
 # Maintenance monitoring
 
-Broadcaster now has lightweight checks for native Flatpak dependencies, upstream public APIs and RustSec advisories. These workflows are scheduled **only after the owner merges** the reviewed implementation to the default branch. No workflow merges dependency changes or plays any media.
+Broadcaster has lightweight checks for native Flatpak dependencies, upstream public APIs and RustSec advisories. These scheduled workflows run from the default branch. No workflow merges dependency changes or plays any media.
 
 ## What the checks do
 
@@ -20,4 +20,4 @@ python3 -m compileall -q tools/maintenance
 python3 -m unittest discover -s tools/maintenance -p 'test_*.py' -v
 ```
 
-Offline tests cover valid and invalid provider responses, per-provider transient recurrence, spoof-resistant issue deduplication and recovery, candidate allowlists/index cleanliness, and LuaJIT pin drift. Actual provider responses, GitHub issue/PR permissions and the digest-pinned checker runtime need live validation after integration. GitHub may disable scheduled workflows in inactive public repositories; this project deliberately does not add an external watchdog. A CI workflow run is not a substitute for testing the pinned Flatpak builds on the intended architectures.
+Offline tests cover valid and invalid provider responses, per-provider transient recurrence, spoof-resistant issue deduplication and recovery, candidate allowlists/index cleanliness, and LuaJIT pin drift. Actual provider responses, GitHub issue/PR permissions and the digest-pinned checker runtime are exercised only by the workflow runs on GitHub. GitHub may disable scheduled workflows in inactive public repositories; this project deliberately does not add an external watchdog. A CI workflow run is not a substitute for testing the pinned Flatpak builds on the intended architectures.

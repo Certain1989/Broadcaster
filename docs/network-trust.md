@@ -10,7 +10,9 @@ before the managed mpv or externally selected player/downloader is launched.
 Imported IPTV stream URLs retain the playlist parser's HTTP(S) admission rule.
 Raw paths, local files, RTMP, EDL, lavfi and ytdl-style primary inputs are not
 admitted from these untrusted origins. Deliberately configured global mpv
-arguments remain user-controlled and are not restricted by these checks.
+arguments remain user-controlled and are not restricted by these checks,
+except that a bare `--` is refused because it would turn Broadcaster's own
+options into media inputs.
 
 The initial media URL filter does **not** sandbox every protocol or remote
 resource a player may encounter while processing HLS/DASH manifests and their
@@ -47,6 +49,9 @@ this consent before the first request. DNS answers are checked for mixed
 classes, and every HTTP(S) hop uses the checked address set for its actual
 connection. Loopback, link-local, CGNAT, documentation, reserved, and other
 ambiguous destinations remain denied, even with playlist LAN consent.
+IPv6 addresses with the standard NAT64 prefix `64:ff9b::/96` are classified
+by the IPv4 address inside: a public one is allowed, and every other one is
+denied, even with playlist LAN consent.
 Public-to-LAN redirects are refused. Consented LAN-to-LAN redirects must stay
 on the same origin; a LAN-to-public redirect can proceed under normal public
 checks, but it cannot subsequently redirect back into the LAN. HTTPS-to-HTTP
