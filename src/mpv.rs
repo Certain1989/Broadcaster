@@ -49,7 +49,9 @@ impl StartError {
                 gettext("Broadcaster's packaged mpv remote-control resources are missing.")
             }
             Self::InvalidMediaUrl => gettext("The video or subtitle URL is invalid."),
-            Self::ConflictingArguments => gettext("Remove the mpv argument separator from custom player options to use stream headers."),
+            Self::ConflictingArguments => gettext(
+                "Remove the argument separator “--” from the mpv arguments in the preferences. Broadcaster adds its own.",
+            ),
             Self::ConflictingHttpHeaders => gettext(
                 "Imported stream headers conflict with custom mpv HTTP header options. Remove --http-header-fields or --stream-lavf-o from your global player options to play this channel.",
             ),
@@ -117,10 +119,10 @@ fn stream_header_options(headers: Option<&StreamHeaders>) -> Vec<String> {
     options
 }
 
-/// A user's global argument separator would turn later generated options
-/// into positional inputs. Refuse only the conflicting combination.
-fn global_separator_conflicts(user_arguments: &[String], header_options: &[String]) -> bool {
-    !header_options.is_empty() && user_arguments.iter().any(|arg| arg.trim() == "--")
+/// A user's global argument separator would turn the generated remote-control,
+/// title and header options into positional inputs, which mpv tries to play.
+fn has_argument_separator(user_arguments: &[String]) -> bool {
+    user_arguments.iter().any(|arg| arg.trim() == "--")
 }
 
 /// mpv 0.41 combines --referrer with --http-header-fields instead of
@@ -245,7 +247,7 @@ fn start(
     let header_options = stream_header_options(stream_headers);
     // A global -- would make generated flags positional filenames. Refuse
     // that combination without changing the user's saved mpv settings.
-    if global_separator_conflicts(&arguments, &header_options) {
+    if has_argument_separator(&arguments) {
         return Err(StartError::ConflictingArguments);
     }
     if global_http_header_conflicts(&arguments, &header_options) {
@@ -408,7 +410,8 @@ async fn drain_process_output(process: &gio::Subprocess) {
 /// The failure category is intentionally derived only from the exit status,
 /// never from mpv's arbitrary output.
 fn safe_failure_reason(status: i32) -> String {
-    format!("exit status {status}")
+    // translators: `{status}` is replaced by the numeric exit status of mpv
+    gettext("exit status {status}").replace("{status}", &status.to_string())
 }
 
 /// A deliberately value-free startup diagnostic: even user-supplied mpv flags
@@ -467,12 +470,11 @@ mod redaction_tests {
                 "--referrer=https://example.invalid/page",
             ]
         );
-        assert!(global_separator_conflicts(&["--".to_owned()], &options));
-        assert!(!global_separator_conflicts(
-            &["--vo=gpu".to_owned()],
-            &options
-        ));
-        assert!(!global_separator_conflicts(&["--".to_owned()], &[]));
+        assert!(has_argument_separator(&[
+            "--vo=gpu".to_owned(),
+            " -- ".to_owned()
+        ]));
+        assert!(!has_argument_separator(&["--vo=gpu".to_owned()]));
         assert!(global_http_header_conflicts(
             &["--http-header-fields=Referer: injected".into()],
             &options
@@ -601,7 +603,6 @@ mod redaction_tests {
             &["--http-header-fields-append=Referer: global".into()],
             &both
         ));
-        assert!(global_separator_conflicts(&["--".into()], &both));
         assert!(StartError::ConflictingHttpHeaders
             .message()
             .contains("--stream-lavf-o"));

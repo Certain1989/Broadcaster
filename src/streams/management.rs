@@ -18,6 +18,7 @@ use gettextrs::gettext;
 
 use crate::{
     streams::{
+        backup::{RecoveryCopy, RecoveryReason},
         facet_picker::FacetPicker,
         model::{FacetDimension, OriginKind, Region, Source, SourceDefaults},
         service::{
@@ -25,6 +26,7 @@ use crate::{
             ServiceEvent, SourceSelection, StreamsService,
         },
         storage::ConfirmedSourceDeletion,
+        storage::StorageError,
         view::TvStreamsView,
     },
     utils::spawn,
@@ -180,6 +182,15 @@ fn button(text: &str, container: &gtk::Box) -> gtk::Button {
 fn message(view: &TvStreamsView, value: &str) {
     if let Some(win) = view.root().and_downcast::<crate::window::TvWindow>() {
         win.add_toast(adw::Toast::new(value));
+    }
+}
+
+fn mention_legacy_text(view: &TvStreamsView, service: &StreamsService, id: &str) {
+    if service.read_as_legacy_text(id) {
+        message(
+            view,
+            &gettext("This playlist uses an older text encoding. Check the channel names."),
+        );
     }
 }
 
@@ -579,7 +590,10 @@ fn show_source_form(view: &TvStreamsView, file: Option<gio::File>, defaults_for:
                                 }
                             }
                         }
-                        service.set_source_defaults(&source.id, new_defaults).await
+                        service
+                            .set_source_defaults(&source.id, new_defaults)
+                            .await
+                            .map(|()| None)
                     } else {
                         let order = service
                             .list_sources()
@@ -592,7 +606,7 @@ fn show_source_form(view: &TvStreamsView, file: Option<gio::File>, defaults_for:
                             service
                                 .add_local(&new_name, file, order, new_defaults)
                                 .await
-                                .map(|_| ())
+                                .map(|source| Some(source.id))
                         } else if let Some(url_value) = url_value {
                             service
                                 .add_url_with_lan(
@@ -603,16 +617,19 @@ fn show_source_form(view: &TvStreamsView, file: Option<gio::File>, defaults_for:
                                     requested_lan_consent,
                                 )
                                 .await
-                                .map(|_| ())
+                                .map(|source| Some(source.id))
                         } else {
                             Err(ServiceError::WorkerFailed)
                         }
                     };
                     match result {
-                        Ok(()) => {
+                        Ok(added) => {
                             dialog.close();
                             view.source_mutated();
                             message(&view, &gettext("Playlist saved"));
+                            if let Some(id) = added {
+                                mention_legacy_text(&view, &service, &id);
+                            }
                         }
                         Err(e) => {
                             status.set_text(&e.to_string());
@@ -1134,7 +1151,22 @@ fn show_database_actions(view: &TvStreamsView) {
     body.append(&warning);
     let export = button(&gettext("Export Complete Database"), &body);
     let restore = button(&gettext("Import and Replace Database"), &body);
+    let copies = button(&gettext("Manage Recovery Copies"), &body);
     let cancel = button(&gettext("Cancel"), &body);
+    copies.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        #[weak]
+        view,
+        move |_| {
+            dialog.connect_closed(glib::clone!(
+                #[weak]
+                view,
+                move |_| show_recovery_copies(&view)
+            ));
+            dialog.close();
+        }
+    ));
     export.connect_clicked(glib::clone!(
         #[weak]
         dialog,
@@ -1173,6 +1205,155 @@ fn show_database_actions(view: &TvStreamsView) {
     dialog.present(Some(&window));
 }
 
+fn recovery_copy_label(copy: &RecoveryCopy) -> String {
+    let reason = match copy.reason {
+        RecoveryReason::Restore => gettext("Replaced by a restored backup"),
+        RecoveryReason::Damaged => gettext("Damaged database"),
+        RecoveryReason::Update => gettext("Saved before an update"),
+    };
+    let date = crate::utils::format_timestamp_full(copy.modified_at).unwrap_or_default();
+    format!("{reason}\n{date} · {}", glib::format_size(copy.bytes))
+}
+
+/// Broadcaster never deletes these copies itself, because they may be the only
+/// way back. They can be large, so the user can remove them here.
+fn show_recovery_copies(view: &TvStreamsView) {
+    let Some(service) = view.service() else {
+        return;
+    };
+    spawn(glib::clone!(
+        #[weak]
+        view,
+        async move {
+            match service.recovery_copies().await {
+                Ok(copies) => present_recovery_copies(&view, copies),
+                Err(error) => fail(&view, error),
+            }
+        }
+    ));
+}
+
+fn present_recovery_copies(view: &TvStreamsView, copies: Vec<RecoveryCopy>) {
+    let Some(window) = parent(view) else { return };
+    let (dialog, body, _) = sheet(&gettext("Recovery Copies"));
+    let text = gtk::Label::new(Some(&if copies.is_empty() {
+        gettext("There are no recovery copies.")
+    } else {
+        gettext("Broadcaster keeps the previous database when it restores a backup or updates the database format. A copy contains the same private data as the database. Delete copies that you no longer need.")
+    }));
+    text.set_wrap(true);
+    text.set_xalign(0.0);
+    body.append(&text);
+    let list = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    for copy in copies {
+        let label = recovery_copy_label(&copy);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        let title = gtk::Label::new(Some(&label));
+        title.set_wrap(true);
+        title.set_xalign(0.0);
+        title.set_hexpand(true);
+        row.append(&title);
+        let delete = button(&gettext("Delete"), &row);
+        delete.set_valign(gtk::Align::Center);
+        // Otherwise a screen reader announces equal buttons.
+        delete.update_property(&[gtk::accessible::Property::Description(&label)]);
+        delete.connect_clicked(glib::clone!(
+            #[weak]
+            view,
+            #[weak]
+            dialog,
+            move |_| {
+                let copy = copy.clone();
+                dialog.connect_closed(glib::clone!(
+                    #[weak]
+                    view,
+                    move |_| confirm_recovery_copy_deletion(&view, copy.clone())
+                ));
+                dialog.close();
+            }
+        ));
+        list.append(&row);
+    }
+    let scroll = gtk::ScrolledWindow::new();
+    scroll.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    scroll.set_propagate_natural_height(true);
+    scroll.set_max_content_height(360);
+    scroll.set_child(Some(&list));
+    body.append(&scroll);
+    let close = button(&gettext("Close"), &body);
+    close.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        move |_| {
+            dialog.close();
+        }
+    ));
+    dialog.present(Some(&window));
+}
+
+fn confirm_recovery_copy_deletion(view: &TvStreamsView, copy: RecoveryCopy) {
+    let Some(window) = parent(view) else { return };
+    let (dialog, body, _) = sheet(&gettext("Delete Recovery Copy?"));
+    let prompt = gtk::Label::new(Some(&format!(
+        "{}\n\n{}",
+        recovery_copy_label(&copy),
+        gettext("You can then no longer return to this database. This cannot be undone.")
+    )));
+    prompt.set_wrap(true);
+    prompt.set_xalign(0.0);
+    body.append(&prompt);
+    let actions = line(&body);
+    let keep = button(&gettext("Keep Copy"), &actions);
+    let delete = button(&gettext("Delete Permanently"), &actions);
+    delete.add_css_class("destructive-action");
+    keep.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        move |_| {
+            dialog.close();
+        }
+    ));
+    let confirmed = Rc::new(Cell::new(false));
+    delete.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        #[strong]
+        confirmed,
+        move |_| {
+            confirmed.set(true);
+            dialog.close();
+        }
+    ));
+    // Every way out returns to the list.
+    dialog.connect_closed(glib::clone!(
+        #[weak]
+        view,
+        move |_| {
+            if !confirmed.get() {
+                return show_recovery_copies(&view);
+            }
+            let Some(service) = view.service() else {
+                return;
+            };
+            let copy = copy.clone();
+            spawn(glib::clone!(
+                #[weak]
+                view,
+                async move {
+                    match service.delete_recovery_copy(copy).await {
+                        Ok(()) => message(&view, &gettext("Recovery copy deleted")),
+                        // It is already gone, which the list then shows.
+                        Err(ServiceError::Storage(StorageError::NotFound)) => {}
+                        Err(error) => fail(&view, error),
+                    }
+                    show_recovery_copies(&view);
+                }
+            ));
+        }
+    ));
+    dialog.present(Some(&window));
+}
+
 fn choose_database_export(view: &TvStreamsView) {
     let Some(window) = parent(view) else { return };
     let Some(service) = view.service() else {
@@ -1184,7 +1365,7 @@ fn choose_database_export(view: &TvStreamsView) {
     // grant; never broaden the Flatpak manifest's filesystem permissions.
     // Use an unguessable filename so repeated exports never overwrite others.
     let picker = gtk::FileDialog::new();
-    picker.set_title("Choose Backup Folder");
+    picker.set_title(&gettext("Choose Backup Folder"));
     spawn(glib::clone!(
         #[weak]
         view,
@@ -1254,10 +1435,12 @@ fn choose_database_export(view: &TvStreamsView) {
     ));
 }
 
-fn choose_database_import(view: &TvStreamsView) {
+pub(super) fn choose_database_import(view: &TvStreamsView) {
     let Some(window) = parent(view) else { return };
-    let Some(service) = view.service() else {
-        return;
+    // A backup is needed most when the database cannot be opened.
+    let service = match view.service().map_or_else(StreamsService::for_recovery, Ok) {
+        Ok(service) => service,
+        Err(error) => return fail(view, error),
     };
     spawn(glib::clone!(
         #[weak]
@@ -2491,9 +2674,10 @@ fn reauthorize(view: &TvStreamsView, id: String) {
 
 fn handle_refresh(view: &TvStreamsView, service: &StreamsService, outcome: RefreshOutcome) {
     match outcome {
-        RefreshOutcome::Committed(_) => {
+        RefreshOutcome::Committed(source) => {
             view.source_mutated();
             message(view, &gettext("Playlist refreshed"));
+            mention_legacy_text(view, service, &source.id);
         }
         RefreshOutcome::ConfirmationRequired(ticket) => {
             confirm_preview(view, service.clone(), ticket)
@@ -2553,9 +2737,10 @@ fn confirm_preview(view: &TvStreamsView, service: StreamsService, ticket: Refres
                     view,
                     async move {
                         match service.confirm_refresh(ticket, true).await {
-                            Ok(_) => {
+                            Ok(source) => {
                                 view.source_mutated();
                                 message(&view, &gettext("Playlist replaced"));
+                                mention_legacy_text(&view, &service, &source.id);
                             }
                             Err(error) => fail(&view, error),
                         }

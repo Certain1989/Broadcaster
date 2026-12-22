@@ -6,6 +6,7 @@
 //! blocking commit. Once BEGIN IMMEDIATE is entered, success is authoritative.
 use super::{
     model::*,
+    parser::link_address,
     storage::{load_source, map_sql, Storage, StorageError, StorageResult},
 };
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
@@ -19,6 +20,7 @@ struct Existing {
     group: Option<String>,
     name: String,
     present: bool,
+    order: u32,
 }
 #[derive(Clone, Debug)]
 struct Plan {
@@ -40,7 +42,7 @@ fn pair_key(group: Option<&str>, name: &str) -> String {
 fn load_old(conn: &Connection, source_id: &str) -> StorageResult<Vec<Existing>> {
     let mut stmt = conn
         .prepare(
-            "SELECT id,tvg_id,stream_url,group_title,imported_name,is_present
+            "SELECT id,tvg_id,stream_url,group_title,imported_name,is_present,playlist_order
          FROM iptv_channels WHERE source_id=?1 ORDER BY id",
         )
         .map_err(map_sql)?;
@@ -49,10 +51,13 @@ fn load_old(conn: &Connection, source_id: &str) -> StorageResult<Vec<Existing>> 
             Ok(Existing {
                 id: r.get(0)?,
                 tvg: r.get(1)?,
-                url: r.get(2)?,
+                // Entries from before link headers were recognised still have
+                // them in the address. They must match the same channel.
+                url: link_address(&r.get::<_, String>(2)?).to_owned(),
                 group: r.get(3)?,
                 name: r.get(4)?,
                 present: r.get::<_, i32>(5)? != 0,
+                order: r.get(6)?,
             })
         })
         .map_err(map_sql)?
@@ -60,9 +65,61 @@ fn load_old(conn: &Connection, source_id: &str) -> StorageResult<Vec<Existing>> 
         .map_err(map_sql);
     result
 }
+/// Pair entries whose ID, address, group and name are all unchanged. A playlist
+/// may list the same channel more than once. Such copies are interchangeable, so
+/// pairing them in playlist order guesses nothing, provided that their number is
+/// unchanged. A different number stays unmatched.
+fn match_identical(
+    old: &[Existing],
+    new: &[IncomingChannel],
+    matches: &mut [Option<usize>],
+    consumed: &mut HashSet<usize>,
+) {
+    type Key<'a> = (Option<&'a str>, &'a str, Option<&'a str>, &'a str);
+    let mut old_keys: HashMap<Key<'_>, Vec<usize>> = HashMap::new();
+    let mut new_keys: HashMap<Key<'_>, Vec<usize>> = HashMap::new();
+    for (i, row) in old.iter().enumerate() {
+        let key = (
+            row.tvg.as_deref(),
+            row.url.as_str(),
+            row.group.as_deref(),
+            row.name.as_str(),
+        );
+        old_keys.entry(key).or_default().push(i);
+    }
+    for (i, row) in new.iter().enumerate() {
+        let key = (
+            row.tvg_id.as_deref(),
+            row.stream_url.as_str(),
+            row.group_title.as_deref(),
+            row.imported_name.as_str(),
+        );
+        new_keys.entry(key).or_default().push(i);
+    }
+    for (key, mut new_idxs) in new_keys {
+        let Some(mut old_idxs) = old_keys.remove(&key) else {
+            continue;
+        };
+        // Copies that an earlier refresh retired do not make the current ones
+        // ambiguous.
+        if old_idxs.iter().any(|&i| old[i].present) {
+            old_idxs.retain(|&i| old[i].present);
+        }
+        if old_idxs.len() != new_idxs.len() {
+            continue;
+        }
+        old_idxs.sort_by_key(|&i| old[i].order);
+        new_idxs.sort_by_key(|&i| new[i].order);
+        for (oi, ni) in old_idxs.into_iter().zip(new_idxs) {
+            matches[ni] = Some(oi);
+            consumed.insert(oi);
+        }
+    }
+}
 fn match_entries(old: &[Existing], new: &[IncomingChannel]) -> Plan {
     let mut matches = vec![None; new.len()];
     let mut consumed = HashSet::new();
+    match_identical(old, new, &mut matches, &mut consumed);
     for priority in 0..3 {
         let mut old_keys: HashMap<String, Vec<usize>> = HashMap::new();
         let mut new_keys: HashMap<String, Vec<usize>> = HashMap::new();
@@ -401,6 +458,41 @@ mod identity_tests {
         }
     }
     #[test]
+    fn a_channel_keeps_its_identity_when_link_headers_leave_the_address() {
+        let dir = std::env::temp_dir().join(format!("link-headers-{}", uuid::Uuid::new_v4()));
+        let store = Storage::at(dir.join("db.sqlite3"));
+        store.initialize().unwrap();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut entry = fake(
+            "Old name",
+            0,
+            None,
+            "https://example.invalid/1|User-Agent=A",
+        );
+        let snapshot = ValidatedSnapshot::new(id.clone(), vec![entry.clone()]).unwrap();
+        let draft = SourceDraft {
+            name: "Fabricated".into(),
+            origin: SourceOrigin {
+                kind: OriginKind::LocalFile,
+                locator: "/synthetic.m3u".into(),
+            },
+            enabled: true,
+            order: 0,
+            defaults: SourceDefaults::default(),
+        };
+        store
+            .create_source_with_initial_snapshot(&id, &draft, &snapshot, 1)
+            .unwrap();
+        entry.imported_name = "New name".into();
+        entry.stream_url = "https://example.invalid/1".into();
+        entry.user_agent = Some("A".into());
+        let next = ValidatedSnapshot::new(id, vec![entry]).unwrap();
+        let preview = store.preview_refresh(&next).unwrap();
+        assert_eq!((preview.matched, preview.added, preview.missing), (1, 0, 0));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn unique_tvg_survives_token_change_and_reorder() {
         let old = vec![Existing {
             id: "a".into(),
@@ -409,6 +501,7 @@ mod identity_tests {
             group: None,
             name: "First".into(),
             present: true,
+            order: 0,
         }];
         let new = vec![fake(
             "Renamed",
@@ -428,6 +521,7 @@ mod identity_tests {
                 group: None,
                 name: "Dup".into(),
                 present: true,
+                order: 0,
             },
             Existing {
                 id: "b".into(),
@@ -436,9 +530,44 @@ mod identity_tests {
                 group: None,
                 name: "Dup".into(),
                 present: true,
+                order: 0,
             },
         ];
         let new = vec![fake("Dup", 0, Some("dup"), "https://example.invalid/x")];
         assert_eq!(match_entries(&old, &new).matches, vec![None]);
+    }
+    #[test]
+    fn identical_copies_keep_their_identity_in_playlist_order() {
+        let copy = |id: &str, order, present| Existing {
+            id: id.into(),
+            tvg: Some("dup".into()),
+            url: "https://example.invalid/x".into(),
+            group: None,
+            name: "Dup".into(),
+            present,
+            order,
+        };
+        // Row IDs are random, so their order says nothing about the playlist.
+        let old = vec![
+            copy("a", 7, true),
+            copy("b", 2, true),
+            copy("retired", 1, false),
+        ];
+        let new = vec![
+            fake("Dup", 0, Some("dup"), "https://example.invalid/x"),
+            fake("Dup", 1, Some("dup"), "https://example.invalid/x"),
+        ];
+        let plan = match_entries(&old, &new);
+        assert_eq!(plan.matches, vec![Some(1), Some(0)]);
+        assert_eq!((plan.matched, plan.missing), (2, 0));
+
+        // A third copy makes it unclear which one is new.
+        let mut more = new.clone();
+        more.push(fake("Dup", 2, Some("dup"), "https://example.invalid/x"));
+        assert_eq!(match_entries(&old, &more).matches, vec![None; 3]);
+        // Copies that differ in any respect are not interchangeable.
+        let mut changed = new;
+        changed[0].stream_url = "https://example.invalid/y".into();
+        assert_eq!(match_entries(&old, &changed).matches, vec![None; 2]);
     }
 }

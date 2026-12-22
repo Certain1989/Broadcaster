@@ -73,6 +73,12 @@ fn broadcaster_index(entries: &[Broadcaster], identifier: Option<&str>) -> u32 {
             entries
                 .iter()
                 .position(|entry| entry.identifier == name)
+                // The built-in list and the service may differ in case only.
+                .or_else(|| {
+                    entries
+                        .iter()
+                        .position(|entry| entry.identifier.to_lowercase() == name.to_lowercase())
+                })
                 .map(|index| index as u32 + 1)
         })
         .unwrap_or(0)
@@ -91,7 +97,7 @@ fn normalise_channels(names: impl IntoIterator<Item = String>) -> Vec<Broadcaste
             .cmp(&b.to_lowercase())
             .then_with(|| a.cmp(b))
     });
-    names.dedup_by(|a, b| a.eq_ignore_ascii_case(b));
+    names.dedup_by(|a, b| a.to_lowercase() == b.to_lowercase());
     names
         .into_iter()
         .map(|identifier| Broadcaster {
@@ -329,6 +335,9 @@ mod imp {
         #[cfg(test)]
         pub(super) focus_navigation_offline_search_calls: Cell<u32>,
         pub(super) updating_broadcaster_model: Cell<bool>,
+        pub(super) broadcasters_loading: Cell<bool>,
+        /// The service has answered. Until then every reload asks again.
+        pub(super) broadcasters_loaded: Cell<bool>,
         /// Only choose automatic focus on the first mapping.
         initial_focus_assigned: Cell<bool>,
     }
@@ -544,7 +553,6 @@ impl TvMediathekView {
         let imp = self.imp();
         let old_selected = self.selected_broadcaster();
         let selected_index = broadcaster_index(&entries, old_selected.as_deref());
-        let selection_disappeared = old_selected.is_some() && selected_index == 0;
 
         let mut labels = vec![gettext("All broadcasters")];
         labels.extend(entries.iter().map(|entry| entry.label.clone()));
@@ -557,12 +565,17 @@ impl TvMediathekView {
         imp.broadcaster_filter.set_selected(selected_index);
         imp.updating_broadcaster_model.set(false);
 
-        if selection_disappeared {
+        // The selection disappeared, or the service spells its name differently.
+        if self.selected_broadcaster() != old_selected {
             self.reload();
         }
     }
 
     fn refresh_broadcasters(&self) {
+        let imp = self.imp();
+        if imp.broadcasters_loaded.get() || imp.broadcasters_loading.replace(true) {
+            return;
+        }
         let slf = self.clone();
         spawn(async move {
             let result = tokio(async move {
@@ -579,6 +592,7 @@ impl TvMediathekView {
                 decode_channels_bounded(response).await
             })
             .await;
+            slf.imp().broadcasters_loading.set(false);
 
             match result {
                 Ok(ChannelsResponse {
@@ -588,6 +602,7 @@ impl TvMediathekView {
                     let entries = normalise_channels(channels);
                     if !entries.is_empty() {
                         let imp = slf.imp();
+                        imp.broadcasters_loaded.set(true);
                         if imp.broadcaster_filter.has_focus() {
                             // Avoid replacing the popup model during remote navigation.
                             imp.pending_broadcasters.replace(Some(entries));
@@ -1164,6 +1179,8 @@ impl TvMediathekView {
         }
     }
     pub fn reload(&self) {
+        // The first request may have failed, for example without a connection.
+        self.refresh_broadcasters();
         let slf = self.clone();
         spawn(async move { slf.load().await });
     }
@@ -1846,6 +1863,7 @@ mod tests {
         let updated = normalise_channels(["ARD".into(), "phoenix".into(), "ZDF".into()]);
         assert_eq!(broadcaster_index(&previous, Some("phoenix")), 1);
         assert_eq!(broadcaster_index(&updated, Some("phoenix")), 2);
+        assert_eq!(broadcaster_index(&updated, Some("Phoenix")), 2);
         assert_eq!(broadcaster_index(&updated, Some("removed")), 0);
         assert_eq!(broadcaster_index(&updated, None), 0);
     }

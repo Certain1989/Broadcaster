@@ -71,6 +71,9 @@ fn guide_problem(code: &str) -> String {
         "local_access" => gettext("The selected local XMLTV file cannot be opened."),
         "cancelled" => gettext("Guide refresh cancelled."),
         "refresh_in_progress" => gettext("This guide is already being refreshed."),
+        "other_refresh_in_progress" => {
+            gettext("Another programme guide is being refreshed. Try again when it has finished.")
+        }
         _ => gettext("The guide operation failed. Please try again."),
     }
 }
@@ -142,6 +145,17 @@ fn truncation_messages(counts: &StreamedRows) -> Vec<String> {
             "{} {}",
             counts.omitted_c1_programmes,
             gettext("programmes were omitted because their titles or descriptions contain unsupported control characters."),
+        ));
+    }
+    if counts.skipped_unknown_channel == 1 {
+        messages.push(gettext(
+            "One programme was skipped because the guide does not declare its channel.",
+        ));
+    } else if counts.skipped_unknown_channel > 1 {
+        messages.push(format!(
+            "{} {}",
+            counts.skipped_unknown_channel,
+            gettext("programmes were skipped because the guide does not declare their channels."),
         ));
     }
     messages
@@ -1318,6 +1332,7 @@ mod focus_tests {
             truncated_channel_names: 0,
             conflicting_duplicate_rows: 0,
             omitted_c1_programmes: 1,
+            skipped_unknown_channel: 0,
         };
         let single = truncation_messages(&counts);
         assert_eq!(single.len(), 1);
@@ -1327,6 +1342,9 @@ mod focus_tests {
         let multiple = truncation_messages(&counts);
         assert_eq!(multiple.len(), 1);
         assert!(multiple[0].contains("titles or descriptions"));
+        counts.omitted_c1_programmes = 0;
+        counts.skipped_unknown_channel = 2;
+        assert!(truncation_messages(&counts)[0].starts_with("2 programmes were skipped"));
     }
 
     #[test]

@@ -39,6 +39,19 @@ template $TvPreferencesDialog: Adw.PreferencesDialog {
         }
       }
 
+      Adw.ComboRow playback_quality_row {
+        title: _("Preferred Quality");
+        subtitle: _("For Mediathek videos started with the play button.");
+
+        model: Gtk.StringList {
+          strings [
+            _("High"),
+            _("Medium"),
+            _("Low"),
+          ]
+        };
+      }
+
       Adw.SwitchRow {
         title: _("Use External Video Player");
         subtitle: _("Play live channels and the Mediathek with another player.");

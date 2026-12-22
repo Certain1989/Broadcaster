@@ -964,3 +964,76 @@ fn guide_picker_favourites_persist_across_reopen_and_filter_sql_before_paging_an
         .unwrap();
     assert_eq!(stars, 0);
 }
+
+#[test]
+fn search_and_sorting_understand_accented_letters() {
+    let f = Fixture::new();
+    let id = uuid::Uuid::new_v4().to_string();
+    let names = [
+        "Zoo",
+        "Österreich 1",
+        "Ostsee",
+        "Straße",
+        "E\u{301}cran",
+        "Arte",
+    ];
+    let entries = names
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let mut entry = channel(i);
+            entry.imported_name = (*name).into();
+            entry.group_title = Some(if i % 2 == 0 { "Übersicht" } else { "Zirkus" }.into());
+            entry
+        })
+        .collect();
+    let snapshot = ValidatedSnapshot::new(id.clone(), entries).unwrap();
+    f.store
+        .create_source_with_initial_snapshot(&id, &draft("Accents"), &snapshot, NOW)
+        .unwrap();
+    let found = |text: &str| {
+        let mut query = query_all();
+        query.search = Some(text.into());
+        f.store
+            .query_channels(&query)
+            .unwrap()
+            .items
+            .into_iter()
+            .map(|channel| channel.visible_name)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(found("österreich"), ["Österreich 1"]);
+    assert_eq!(found("ÖSTERREICH"), ["Österreich 1"]);
+    assert_eq!(found("STRASSE"), ["Straße"]);
+    // Precomposed and decomposed spellings of the same letter are equal.
+    assert_eq!(found("\u{c9}cran"), ["E\u{301}cran"]);
+    assert_eq!(found("übersicht").len(), 3);
+
+    let mut query = query_all();
+    query.sort = SortOrder::Name;
+    let sorted = f.store.query_channels(&query).unwrap().items;
+    let sorted: Vec<_> = sorted.iter().map(|c| c.visible_name.as_str()).collect();
+    assert_eq!(
+        sorted,
+        [
+            "Arte",
+            "E\u{301}cran",
+            "Österreich 1",
+            "Ostsee",
+            "Straße",
+            "Zoo"
+        ]
+    );
+    let groups = f
+        .store
+        .query_filter_options(&query_all(), FilterDimension::Group)
+        .unwrap();
+    let groups: Vec<_> = groups.choices.into_iter().map(|c| c.value).collect();
+    assert_eq!(
+        groups,
+        [
+            FacetValue::Known("Übersicht".into()),
+            FacetValue::Known("Zirkus".into())
+        ]
+    );
+}

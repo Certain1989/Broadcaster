@@ -54,6 +54,15 @@ fn ipv6(ip: Ipv6Addr) -> Destination {
     if let Some(mapped) = ip.to_ipv4_mapped() {
         return ipv4(mapped);
     }
+    // IPv6-only networks reach IPv4 servers through this standard translation
+    // prefix (RFC 6052). The address inside decides. The RFC allows only public
+    // ones here, so a private one is refused even where LAN access is allowed.
+    if let [0x0064, 0xff9b, 0, 0, 0, 0, high, low] = ip.segments() {
+        return match ipv4(Ipv4Addr::from((u32::from(high) << 16) | u32::from(low))) {
+            Destination::Public => Destination::Public,
+            _ => Destination::Denied,
+        };
+    }
     if ip.is_loopback() {
         return Destination::Loopback;
     }
@@ -95,6 +104,16 @@ mod tests {
             ("192.0.2.1", Destination::Denied),
             ("8.8.8.8", Destination::Public),
             ("2606:4700::1111", Destination::Public),
+            ("64:ff9b::8.8.8.8", Destination::Public),
+            ("64:ff9b::10.0.0.1", Destination::Denied),
+            ("64:ff9b::192.168.1.1", Destination::Denied),
+            ("64:ff9b::127.0.0.1", Destination::Denied),
+            ("64:ff9b::169.254.169.254", Destination::Denied),
+            ("64:ff9b::100.64.0.1", Destination::Denied),
+            ("64:ff9b::192.0.2.1", Destination::Denied),
+            ("64:ff9b::0.0.0.0", Destination::Denied),
+            ("64:ff9b:1::8.8.8.8", Destination::Denied),
+            ("64:ff9b::1:808:808", Destination::Denied),
         ] {
             assert_eq!(classify(ip.parse().unwrap()), expected, "{ip}");
         }

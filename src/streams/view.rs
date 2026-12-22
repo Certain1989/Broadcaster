@@ -203,12 +203,58 @@ struct LogoState {
     textures: HashMap<String, gtk::gdk::Texture>,
     lru: std::collections::VecDeque<String>,
     pending: HashSet<String>,
+    // Logos of bound rows that found every download slot taken.
+    waiting: std::collections::VecDeque<String>,
     // Avoid repeatedly downloading invalid/offline images during row recycling.
     failed: HashMap<String, std::time::Instant>,
     pixels: u64,
 }
 
 impl LogoState {
+    const MAX_PENDING: usize = 16;
+
+    /// Whether the caller must load this logo now. Without a free slot it waits
+    /// for `next_waiting`, because a bound row does not ask a second time.
+    fn admit(&mut self, url: &str) -> bool {
+        if self.textures.contains_key(url)
+            || self.pending.contains(url)
+            || self
+                .failed
+                .get(url)
+                .is_some_and(|last| last.elapsed() < Duration::from_secs(90))
+        {
+            return false;
+        }
+        if self.pending.len() >= Self::MAX_PENDING {
+            if !self.waiting.iter().any(|waiting| waiting == url) {
+                self.waiting.push_back(url.to_owned());
+            }
+            return false;
+        }
+        self.failed.remove(url);
+        self.pending.insert(url.to_owned());
+        true
+    }
+
+    /// The next logo to load after another one has finished. `bound` holds the
+    /// logos of the current rows and whether their row is on the screen. Every
+    /// logo leaves the queue once, so completed downloads cannot cascade.
+    fn next_waiting(&mut self, bound: &HashMap<String, bool>) -> Option<String> {
+        self.waiting.retain(|url| bound.contains_key(url));
+        while !self.waiting.is_empty() && self.pending.len() < Self::MAX_PENDING {
+            let index = self
+                .waiting
+                .iter()
+                .position(|url| bound[url])
+                .unwrap_or_default();
+            let url = self.waiting.remove(index)?;
+            if self.admit(&url) {
+                return Some(url);
+            }
+        }
+        None
+    }
+
     fn insert(&mut self, url: String, texture: gtk::gdk::Texture) {
         if let Some(old) = self.textures.remove(&url) {
             self.pixels = self
@@ -230,6 +276,37 @@ impl LogoState {
                 break;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod logo_queue_tests {
+    use super::*;
+
+    #[test]
+    fn every_bound_logo_is_loaded_once_and_visible_rows_go_first() {
+        let url = |i: usize| format!("https://example.invalid/{i}.png");
+        let mut state = LogoState::default();
+        let mut loading: Vec<String> = (0..100).map(url).filter(|logo| state.admit(logo)).collect();
+        assert_eq!(loading.len(), LogoState::MAX_PENDING);
+        // Asking again while waiting does not queue a second download.
+        assert!(!state.admit(&url(99)));
+
+        // Rows 0 to 9 were recycled, rows 80 to 89 are on the screen.
+        let bound: HashMap<_, _> = (10..100).map(|i| (url(i), (80..90).contains(&i))).collect();
+        let mut order = Vec::new();
+        while let Some(done) = loading.pop() {
+            state.pending.remove(&done);
+            state.failed.insert(done, std::time::Instant::now());
+            if let Some(next) = state.next_waiting(&bound) {
+                order.push(next.clone());
+                loading.push(next);
+            }
+            assert!(state.pending.len() <= LogoState::MAX_PENDING);
+        }
+        let expected: Vec<_> = (80..90).chain(16..80).chain(90..100).map(url).collect();
+        assert_eq!(order, expected);
+        assert!(state.waiting.is_empty() && state.pending.is_empty());
     }
 }
 
@@ -288,9 +365,12 @@ mod imp {
         pub(super) results_list: TemplateChild<gtk::ListView>,
         #[template_child]
         pub(super) empty_page: TemplateChild<adw::StatusPage>,
+        #[template_child]
+        pub(super) restore_button: TemplateChild<gtk::Button>,
 
         pub(super) compact: Cell<bool>,
         pub(super) service: RefCell<Option<StreamsService>>,
+        pub(super) opening: Cell<bool>,
         pub(super) rows: OnceCell<StreamRows>,
         pub(super) selection: OnceCell<gtk::SingleSelection>,
         pub(super) query: RefCell<ChannelQuery>,
@@ -632,12 +712,31 @@ impl TvStreamsView {
             move |_| super::management::show_manager(&view)
         ));
         imp.results_stack.set_visible_child_name("loading");
+        imp.restore_button.connect_clicked(glib::clone!(
+            #[weak(rename_to = view)]
+            self,
+            move |_| super::management::choose_database_import(&view)
+        ));
         #[cfg(not(test))]
+        self.open_service();
+    }
+
+    /// Open the channel database. A failure can be temporary, so Retry comes
+    /// back here until the service exists.
+    #[cfg_attr(test, allow(dead_code))]
+    fn open_service(&self) {
+        if self.imp().opening.replace(true) {
+            return;
+        }
+        self.imp().results_stack.set_visible_child_name("loading");
         spawn(glib::clone!(
             #[weak(rename_to = view)]
             self,
             async move {
-                match StreamsService::open().await {
+                let opened = StreamsService::open().await;
+                view.imp().opening.set(false);
+                view.imp().restore_button.set_visible(opened.is_err());
+                match opened {
                     Ok(service) => {
                         let remembered = service.favourites_only().await;
                         view.imp().service.replace(Some(service));
@@ -685,10 +784,13 @@ impl TvStreamsView {
             async move {
                 let outcome = service.set_favourites_only(enabled).await;
                 view.imp().favourites_button.set_sensitive(true);
-                if outcome.is_ok() {
-                    view.imp().query.borrow_mut().favourites_only = enabled;
-                    view.update_favourites_mode_button();
-                    view.reload();
+                match outcome {
+                    Ok(_) => {
+                        view.imp().query.borrow_mut().favourites_only = enabled;
+                        view.update_favourites_mode_button();
+                        view.reload();
+                    }
+                    Err(_) => view.toast(&gettext("The favourites view could not be changed")),
                 }
             }
         ));
@@ -726,12 +828,22 @@ impl TvStreamsView {
             async move {
                 let result = service.toggle_favourite(&id).await;
                 view.imp().starred_busy.borrow_mut().remove(&id);
-                if result.is_ok() {
-                    view.imp().pending_star_focus.replace(Some(id));
-                    view.reload();
+                match result {
+                    Ok(_) => {
+                        view.imp().pending_star_focus.replace(Some(id));
+                        view.reload();
+                    }
+                    Err(_) => view.toast(&gettext("The favourite could not be saved")),
                 }
             }
         ));
+    }
+
+    /// Report a failed action. Storage errors carry no detail a user can act on.
+    fn toast(&self, message: &str) {
+        if let Some(window) = self.root().and_downcast::<crate::window::TvWindow>() {
+            window.add_toast(adw::Toast::new(message));
+        }
     }
 
     fn update_dropdown(&self, dropdown: &gtk::DropDown, labels: &[String], selected: u32) {
@@ -757,6 +869,9 @@ impl TvStreamsView {
     pub fn reload(&self) {
         let imp = self.imp();
         let Some(service) = imp.service.borrow().clone() else {
+            // Tests install their own service.
+            #[cfg(not(test))]
+            self.open_service();
             return;
         };
         self.invalidate_epg();
@@ -780,17 +895,25 @@ impl TvStreamsView {
             #[weak(rename_to = view)]
             self,
             async move {
+                let (page, sources) =
+                    futures_util::join!(service.query(query.clone()), service.list_sources());
+                if view.imp().generation.get() != generation {
+                    return;
+                }
+                let (Ok(page), Ok(sources)) = (page, sources) else {
+                    view.imp().results_stack.set_visible_child_name("error");
+                    return;
+                };
+                // Counting the filter choices takes longer than the first page
+                // of a large playlist, so the channels do not wait for it.
+                view.apply_results(query.clone(), generation, page, !sources.is_empty());
                 let (
-                    page,
-                    sources,
                     source_options,
                     group_options,
                     language_options,
                     country_options,
                     region_options,
                 ) = futures_util::join!(
-                    service.query(query.clone()),
-                    service.list_sources(),
                     service.filter_options(query.clone(), FilterDimension::Source),
                     service.filter_options(query.clone(), FilterDimension::Group),
                     service.filter_options(query.clone(), FilterDimension::Language),
@@ -801,16 +924,12 @@ impl TvStreamsView {
                     return;
                 }
                 let (
-                    Ok(page),
-                    Ok(sources),
                     Ok(source_options),
                     Ok(group_options),
                     Ok(language_options),
                     Ok(country_options),
                     Ok(region_options),
                 ) = (
-                    page,
-                    sources,
                     source_options,
                     group_options,
                     language_options,
@@ -818,13 +937,12 @@ impl TvStreamsView {
                     region_options,
                 )
                 else {
-                    view.imp().results_stack.set_visible_child_name("error");
+                    view.toast(&gettext("The filter choices could not be updated"));
                     return;
                 };
-                view.apply_results(
-                    query,
-                    generation,
-                    page,
+                view.imp().suppress_controls.set(true);
+                view.install_facets(
+                    &query,
                     InstalledFacets {
                         sources,
                         source_options,
@@ -834,6 +952,7 @@ impl TvStreamsView {
                         region_options,
                     },
                 );
+                view.imp().suppress_controls.set(false);
             }
         ));
     }
@@ -903,14 +1022,12 @@ impl TvStreamsView {
         query: ChannelQuery,
         generation: u64,
         page: ChannelPage,
-        facets: InstalledFacets,
+        has_sources: bool,
     ) {
         let imp = self.imp();
         let previously_selected = imp.selected_id.borrow().clone();
         let previous_index = imp.last_index.get();
         imp.suppress_controls.set(true);
-        let has_sources = !facets.sources.is_empty();
-        self.install_facets(&query, facets);
         let total = page.total.min(u32::MAX as u64) as u32;
         let rows = imp.rows.get().expect("initialized rows");
         rows.reset(total);
@@ -1961,21 +2078,39 @@ impl TvStreamsView {
         if !super::logo::allowed_url(&url) {
             return;
         }
-        {
-            let mut state = self.imp().logos.borrow_mut();
-            if state.textures.contains_key(&url)
-                || state.pending.contains(&url)
-                || state
-                    .failed
-                    .get(&url)
-                    .is_some_and(|last| last.elapsed() < Duration::from_secs(90))
-                || state.pending.len() >= 16
-            {
-                return;
-            }
-            state.failed.remove(&url);
-            state.pending.insert(url.clone());
+        if self.imp().logos.borrow_mut().admit(&url) {
+            self.load_logo(url);
         }
+    }
+
+    /// The logo of every bound row, and whether that row is on the screen.
+    fn bound_logos(&self) -> HashMap<String, bool> {
+        let list = self.imp().results_list.upcast_ref::<gtk::Widget>();
+        let height = list.height() as f32;
+        let mut bound = HashMap::new();
+        for binding in self.imp().bindings.borrow().values() {
+            let Some(url) = binding
+                .connection
+                .as_ref()
+                .and_then(|(slot, _)| slot.channel())
+                .and_then(|channel| channel.logo_url)
+            else {
+                continue;
+            };
+            // The list is its own viewport.
+            let visible = binding.ui.title.is_mapped()
+                && binding
+                    .ui
+                    .title
+                    .compute_bounds(list)
+                    .is_some_and(|area| area.y() + area.height() > 0.0 && area.y() < height);
+            *bound.entry(url).or_default() |= visible;
+        }
+        bound
+    }
+
+    /// The logo must have been admitted by `LogoState`.
+    fn load_logo(&self, url: String) {
         spawn(glib::clone!(
             #[weak(rename_to = view)]
             self,
@@ -2018,6 +2153,13 @@ impl TvStreamsView {
                     .collect();
                 for slot in bound {
                     view.refresh_logo(&slot);
+                }
+                let next = {
+                    let bound = view.bound_logos();
+                    view.imp().logos.borrow_mut().next_waiting(&bound)
+                };
+                if let Some(next) = next {
+                    view.load_logo(next);
                 }
             }
         ));
@@ -2188,10 +2330,13 @@ impl TvStreamsView {
                 let Ok(detail) = result else {
                     // Never emit storage errors, channel URLs or imported values.
                     tracing::warn!("Unable to load selected channel for playback");
+                    view.toast(&gettext("The channel could not be loaded for playback"));
                     return;
                 };
                 if detail.effective.id != id || detail.effective.stream_url != uri {
                     // The stream was edited while the asynchronous query ran.
+                    view.toast(&gettext("The channel has changed. Select it again."));
+                    view.reload();
                     return;
                 }
                 let video = VideoInfo::Stream {

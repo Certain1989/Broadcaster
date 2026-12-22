@@ -28,6 +28,8 @@ mod imp {
     #[properties(wrapper_type = super::TvPreferencesDialog)]
     pub struct TvPreferencesDialog {
         #[template_child]
+        playback_quality_row: TemplateChild<adw::ComboRow>,
+        #[template_child]
         video_player_row: TemplateChild<adw::ActionRow>,
         #[template_child]
         video_downloader_row: TemplateChild<adw::ActionRow>,
@@ -156,6 +158,9 @@ mod imp {
             self.settings
                 .bind_osk_enabled(&*self.osk_enabled_row, "active")
                 .build();
+
+            self.settings
+                .bind_default_playback_quality(&self.playback_quality_row);
 
             self.mpv_missing.set(!mpv::is_installed());
 

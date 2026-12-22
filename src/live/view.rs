@@ -3,7 +3,12 @@
 // SPDX-FileContributor: Claude (Anthropic)
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::cell::{Cell, OnceCell};
+use std::{
+    cell::{Cell, OnceCell, RefCell},
+    collections::HashMap,
+    sync::Arc,
+    time::Duration,
+};
 
 use adw::{gio, glib, gtk, prelude::*, subclass::prelude::*};
 use futures_util::StreamExt;
@@ -13,13 +18,115 @@ use crate::{
     application::TvApplication,
     settings::TvSettings,
     utils::{spawn, tokio},
-    zapp::{ChannelId, ChannelInfo, Show, ShowsResult},
+    zapp::{ChannelId, ChannelInfo, Show, ShowsResult, Zapp},
 };
 
 use super::{card::TvLiveCard, channels::ChannelObject, filter::channel_filter};
 
 /// The number of programme requests that run at the same time.
 const MAX_PARALLEL_REQUESTS: usize = 6;
+/// How often the view looks for programmes that have ended.
+const PROGRAMME_CHECK_SECONDS: u64 = 30;
+/// Upstream may publish the next programme a little late. Keep showing the one
+/// that has just ended for this long instead of an empty card.
+const ENDED_PROGRAMME_GRACE_SECONDS: i64 = 600;
+const FIRST_RETRY_SECONDS: i64 = 60;
+const LONGEST_RETRY_SECONDS: i64 = 3600;
+
+fn unix_now() -> i64 {
+    glib::DateTime::now_utc().map_or(0, |now| now.to_unix())
+}
+
+/// The programme that is on air, or the one that has just ended.
+fn current_show(shows: &[Show], now: i64) -> Option<&Show> {
+    shows
+        .iter()
+        .find(|show| {
+            (show.start_time.unix_timestamp()..show.end_time.unix_timestamp()).contains(&now)
+        })
+        .or_else(|| {
+            shows
+                .iter()
+                .find(|show| show.end_time.unix_timestamp() + ENDED_PROGRAMME_GRACE_SECONDS > now)
+        })
+}
+
+/// When to ask again for the programme of each channel. Successful requests are
+/// tied to the end of the programme, so a channel costs one request per show.
+/// Repeated requests without a newer programme back off up to one hour.
+#[derive(Debug, Default)]
+struct ProgrammeRetries(HashMap<String, (u32, i64)>);
+
+impl ProgrammeRetries {
+    fn is_due(&self, id: &str, end_time: i64, now: i64) -> bool {
+        end_time <= now && self.0.get(id).is_none_or(|&(_, next)| next <= now)
+    }
+
+    /// `spread` keeps channels whose programmes end together, and all other
+    /// installations, from asking at the same moment.
+    fn record(&mut self, id: &str, end_time: i64, now: i64, spread: i64) {
+        if end_time > now {
+            self.0.insert(id.to_owned(), (0, end_time + spread));
+            return;
+        }
+        let attempts = self.0.get(id).map_or(0, |&(attempts, _)| attempts);
+        let delay = FIRST_RETRY_SECONDS
+            .saturating_mul(1 << attempts.min(6))
+            .min(LONGEST_RETRY_SECONDS);
+        self.0.insert(
+            id.to_owned(),
+            (attempts.saturating_add(1), now + delay + spread),
+        );
+    }
+}
+
+/// The programme of a channel is optional: a failing request yields `None`.
+async fn fetch_shows(client: Arc<Zapp>, ids: Vec<ChannelId>) -> Vec<Option<Vec<Show>>> {
+    futures_util::stream::iter(ids)
+        .map(|channel_id| {
+            let client = client.clone();
+            async move {
+                match client.shows(&channel_id).await {
+                    Ok(ShowsResult::Shows(shows)) => Some(shows),
+                    Ok(ShowsResult::Error(_)) => {
+                        tracing::debug!("No programme information available for a channel");
+                        None
+                    }
+                    Err(_) => {
+                        tracing::warn!("Failed to load programme information for a channel");
+                        None
+                    }
+                }
+            }
+        })
+        .buffered(MAX_PARALLEL_REQUESTS)
+        .collect()
+        .await
+}
+
+fn apply_shows(channel: &ChannelObject, shows: Option<&[Show]>, now: i64) {
+    let Some(show) = shows.and_then(|shows| current_show(shows, now)) else {
+        // Nothing newer is known. Do not present a programme that ended long ago.
+        if channel.end_time() > 0 && channel.end_time() + ENDED_PROGRAMME_GRACE_SECONDS <= now {
+            channel.set_title(None::<String>);
+            channel.set_subtitle(None::<String>);
+            channel.set_description(None::<String>);
+            channel.set_start_time(0);
+            channel.set_end_time(0);
+        }
+        return;
+    };
+    channel.set_title(Some(show.title.as_str()));
+    channel.set_subtitle(show.subtitle.as_deref());
+    channel.set_description(
+        show.description
+            .as_deref()
+            .map(crate::programme_markup::markup)
+            .as_deref(),
+    );
+    channel.set_start_time(show.start_time.unix_timestamp());
+    channel.set_end_time(show.end_time.unix_timestamp());
+}
 
 mod imp {
     use super::*;
@@ -43,6 +150,10 @@ mod imp {
         filter: OnceCell<gtk::CustomFilter>,
         /// Incremented on every reload to discard outdated results.
         pub(super) generation: Cell<u64>,
+        /// All loaded channels, regardless of the search.
+        channels: RefCell<Option<gio::ListStore>>,
+        retries: RefCell<ProgrammeRetries>,
+        updating_programmes: Cell<bool>,
     }
 
     impl TvLiveView {
@@ -75,74 +186,78 @@ mod imp {
                 eyre::bail!(gettext("No livestream channels available"));
             }
 
-            // the programme of a channel is optional, a failing request only
-            // leaves its card without one
-            let channels = tokio(async move {
-                let channel_ids: Vec<ChannelId> =
-                    live_channels.iter().map(|(id, _)| id.clone()).collect();
-                let shows: Vec<Option<Vec<Show>>> = futures_util::stream::iter(channel_ids)
-                    .map(|channel_id| {
-                        let client = client.clone();
-                        async move {
-                            match client.shows(&channel_id).await {
-                                Ok(ShowsResult::Shows(shows)) => Some(shows),
-                                Ok(ShowsResult::Error(_)) => {
-                                    tracing::debug!(
-                                        "No programme information available for a channel"
-                                    );
-                                    None
-                                }
-                                Err(_) => {
-                                    tracing::warn!(
-                                        "Failed to load programme information for a channel"
-                                    );
-                                    None
-                                }
-                            }
-                        }
-                    })
-                    .buffered(MAX_PARALLEL_REQUESTS)
-                    .collect()
-                    .await;
+            let channel_ids: Vec<ChannelId> =
+                live_channels.iter().map(|(id, _)| id.clone()).collect();
+            let shows = tokio(fetch_shows(client, channel_ids)).await;
 
-                live_channels.into_iter().zip(shows).collect::<Vec<_>>()
-            })
-            .await;
-
-            let channel_objects = channels
+            let now = unix_now();
+            self.retries.take();
+            let channel_objects = live_channels
                 .into_iter()
+                .zip(shows)
                 .map(|((channel_id, channel_info), shows)| {
                     let channel = ChannelObject::new(
                         channel_id.as_ref(),
                         &channel_info.name,
                         &channel_info.stream_url,
                     );
-                    if let Some(Show {
-                        title,
-                        subtitle,
-                        description,
-                        channel: _,
-                        start_time,
-                        end_time,
-                    }) = shows.as_ref().and_then(|shows| shows.first())
-                    {
-                        channel.set_title(Some(title.as_str()));
-                        channel.set_subtitle(subtitle.as_deref());
-                        channel.set_description(
-                            description
-                                .as_deref()
-                                .map(crate::programme_markup::markup)
-                                .as_deref(),
-                        );
-                        channel.set_start_time(start_time.unix_timestamp());
-                        channel.set_end_time(end_time.unix_timestamp());
-                    }
+                    apply_shows(&channel, shows.as_deref(), now);
+                    self.record_request(&channel, now);
                     channel
                 })
                 .collect::<gio::ListStore>();
 
             Ok(channel_objects)
         }
+
+        fn record_request(&self, channel: &ChannelObject, now: i64) {
+            self.retries.borrow_mut().record(
+                &channel.id(),
+                channel.end_time(),
+                now,
+                glib::random_int_range(5, 30).into(),
+            );
+        }
+
+        /// Replaces programmes that have ended. Only the texts of the existing
+        /// cards change, so the focus and an expanded card stay as they are.
+        async fn update_programmes(&self) {
+            if !self.obj().is_mapped() || self.updating_programmes.get() {
+                return;
+            }
+            let now = unix_now();
+            let due: Vec<ChannelObject> = {
+                let channels = self.channels.borrow();
+                let retries = self.retries.borrow();
+                channels
+                    .iter()
+                    .flat_map(|channels| channels.iter::<ChannelObject>())
+                    .flatten()
+                    .filter(|channel| retries.is_due(&channel.id(), channel.end_time(), now))
+                    .collect()
+            };
+            if due.is_empty() {
+                return;
+            }
+            self.updating_programmes.set(true);
+            let generation = self.generation.get();
+            let ids = due
+                .iter()
+                .map(|channel| ChannelId::from(channel.id()))
+                .collect();
+            let shows = tokio(fetch_shows(TvApplication::get().zapp(), ids)).await;
+            self.updating_programmes.set(false);
+            // a reload has replaced these channels in the meantime
+            if self.generation.get() != generation {
+                return;
+            }
+            let now = unix_now();
+            for (channel, shows) in due.iter().zip(shows) {
+                apply_shows(channel, shows.as_deref(), now);
+                self.record_request(channel, now);
+            }
+        }
+
         pub(super) async fn reload(&self) {
             let generation = self.generation.get() + 1;
             self.generation.set(generation);
@@ -156,6 +271,7 @@ mod imp {
 
             match result {
                 Ok(channels) => {
+                    self.channels.replace(Some(channels.clone()));
                     let channels =
                         gtk::FilterListModel::new(Some(channels), self.filter.get().cloned());
                     channels.connect_items_changed(glib::clone!(
@@ -252,6 +368,25 @@ mod imp {
                     spawn(async move { slf.reload().await });
                 }
             ));
+
+            // Programmes may have ended while the view was hidden.
+            self.obj().connect_map(|view| {
+                let slf = view.imp().to_owned();
+                spawn(async move { slf.update_programmes().await });
+            });
+            glib::timeout_add_local(
+                Duration::from_secs(PROGRAMME_CHECK_SECONDS),
+                glib::clone!(
+                    #[weak(rename_to = slf)]
+                    self,
+                    #[upgrade_or]
+                    glib::ControlFlow::Break,
+                    move || {
+                        spawn(async move { slf.update_programmes().await });
+                        glib::ControlFlow::Continue
+                    }
+                ),
+            );
         }
     }
     impl WidgetImpl for TvLiveView {}
@@ -557,5 +692,64 @@ mod programme_description_markup_tests {
         assert!(!rendered.contains("style="));
         assert!(!rendered.contains("javascript:"));
         assert!(!rendered.contains("animateMotion"));
+    }
+}
+
+#[cfg(test)]
+mod programme_update_tests {
+    use super::*;
+
+    fn show(title: &str, start: i64, end: i64) -> Show {
+        Show {
+            title: title.into(),
+            subtitle: None,
+            description: None,
+            channel: ChannelId::from("a".to_owned()),
+            start_time: time::OffsetDateTime::from_unix_timestamp(start).unwrap(),
+            end_time: time::OffsetDateTime::from_unix_timestamp(end).unwrap(),
+        }
+    }
+
+    #[test]
+    fn an_ended_programme_is_replaced_by_the_one_on_air() {
+        let channel = ChannelObject::new("a", "A", "https://example.invalid/a");
+        let shows = [show("First", 1000, 2000), show("Second", 2000, 3000)];
+        apply_shows(&channel, Some(&shows), 1500);
+        assert_eq!(channel.title().as_deref(), Some("First"));
+        apply_shows(&channel, Some(&shows), 2000);
+        assert_eq!(channel.title().as_deref(), Some("Second"));
+        assert_eq!((channel.start_time(), channel.end_time()), (2000, 3000));
+
+        // A failing request keeps the last programme only for a short time.
+        apply_shows(&channel, None, 3000 + ENDED_PROGRAMME_GRACE_SECONDS - 1);
+        assert_eq!(channel.title().as_deref(), Some("Second"));
+        apply_shows(&channel, None, 3000 + ENDED_PROGRAMME_GRACE_SECONDS);
+        assert_eq!(channel.title(), None);
+        assert_eq!(channel.end_time(), 0);
+    }
+
+    #[test]
+    fn a_channel_is_asked_again_when_its_programme_ends_and_then_backs_off() {
+        let mut retries = ProgrammeRetries::default();
+        retries.record("a", 2000, 1000, 10);
+        assert!(!retries.is_due("a", 2000, 1999));
+        assert!(!retries.is_due("a", 2000, 2009));
+        assert!(retries.is_due("a", 2000, 2010));
+
+        // Upstream still returns the ended programme.
+        let mut now = 2010;
+        let mut delays = Vec::new();
+        for _ in 0..9 {
+            retries.record("a", 2000, now, 0);
+            let next = (now..).find(|&at| retries.is_due("a", 2000, at)).unwrap();
+            delays.push(next - now);
+            now = next;
+        }
+        assert_eq!(delays, [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
+
+        // A new programme ends the backoff.
+        retries.record("a", now + 500, now, 0);
+        retries.record("a", now + 500, now + 500, 0);
+        assert!(retries.is_due("a", now + 500, now + 560));
     }
 }

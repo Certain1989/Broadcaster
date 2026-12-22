@@ -3,10 +3,12 @@
 
 //! SQLite repository. All methods are synchronous; only call them on a blocking worker.
 //! Async consumers must use tokio::task::spawn_blocking (never GTK MainContext).
+use gettextrs::gettext;
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
+    sync::LazyLock,
     time::Duration,
 };
 
@@ -41,18 +43,18 @@ impl std::fmt::Display for StorageError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Deliberately never forward SQLite error messages, statement values, DB paths,
         // or URLs to UI, logs, tracing, or third-party error chains.
-        f.write_str(match self {
-            Self::InvalidInput => "Invalid imported channel metadata",
-            Self::AlreadyExists => "A source with this name already exists",
-            Self::NotFound => "The requested source or channel no longer exists",
-            Self::StaleRevision => "The source changed; refresh the preview",
-            Self::SnapshotMismatch => "Refresh preview no longer matches the candidate",
-            Self::ApprovalRequired => "Explicit confirmation is required",
-            Self::Declined => "Operation was declined",
-            Self::IncompatibleDatabase => "Unsupported IPTV database version",
-            Self::CorruptDatabase => "IPTV database integrity could not be verified",
-            Self::PermissionDenied => "Private IPTV storage permissions are unsafe",
-            Self::StorageFailure => "IPTV storage operation failed",
+        f.write_str(&match self {
+            Self::InvalidInput => gettext("Invalid imported channel metadata"),
+            Self::AlreadyExists => gettext("A source with this name already exists"),
+            Self::NotFound => gettext("The requested source or channel no longer exists"),
+            Self::StaleRevision => gettext("The source changed; refresh the preview"),
+            Self::SnapshotMismatch => gettext("Refresh preview no longer matches the candidate"),
+            Self::ApprovalRequired => gettext("Explicit confirmation is required"),
+            Self::Declined => gettext("Operation was declined"),
+            Self::IncompatibleDatabase => gettext("Unsupported IPTV database version"),
+            Self::CorruptDatabase => gettext("IPTV database integrity could not be verified"),
+            Self::PermissionDenied => gettext("Private IPTV storage permissions are unsafe"),
+            Self::StorageFailure => gettext("IPTV storage operation failed"),
         })
     }
 }
@@ -646,8 +648,60 @@ fn initialization_checkpoint(
     }
 }
 
+/// A write that was interrupted by a crash or power loss leaves a journal.
+/// SQLite completes the rollback only for a connection that may write, so the
+/// read-only probe would otherwise report a healthy database as corrupt.
+fn finish_interrupted_write(path: &Path) -> StorageResult<()> {
+    let mut journal = path.as_os_str().to_os_string();
+    journal.push("-journal");
+    if fs::symlink_metadata(PathBuf::from(journal)).is_err() {
+        return Ok(());
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| StorageError::IncompatibleDatabase)?;
+    // Any read triggers the rollback. A damaged file is reported by the probe.
+    let _ = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+        r.get::<_, i64>(0)
+    });
+    Ok(())
+}
+
+/// Whether the application cannot use this database at all, as opposed to a
+/// temporary failure such as a lock, which is returned as an error.
+pub(super) fn is_unusable(path: &Path) -> StorageResult<bool> {
+    require_private_file(path)?;
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| StorageError::StorageFailure)?;
+    // Hold one read transaction, so that no later check can fail on a lock.
+    let first_read = conn.execute_batch("BEGIN").and_then(|()| {
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
+            r.get::<_, i64>(0)
+        })
+    });
+    match first_read {
+        Ok(_) => {}
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(
+                error.code,
+                rusqlite::ErrorCode::NotADatabase | rusqlite::ErrorCode::DatabaseCorrupt
+            ) =>
+        {
+            return Ok(true)
+        }
+        Err(_) => return Err(StorageError::StorageFailure),
+    }
+    let number = |pragma: &str| conn.query_row(pragma, [], |r| r.get::<_, i64>(0));
+    if !matches!(number("PRAGMA application_id"), Ok(APPLICATION_ID))
+        || !matches!(number("PRAGMA user_version"), Ok(SCHEMA_VERSION))
+    {
+        return Ok(true);
+    }
+    Ok(validate_snapshot_schema(&conn, SCHEMA_VERSION).is_err())
+}
+
 fn validate_existing(path: &Path) -> StorageResult<()> {
     require_private_file(path)?;
+    finish_interrupted_write(path)?;
     // Probe read-only first: foreign, corrupt and version-zero DBs remain untouched.
     let probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| StorageError::IncompatibleDatabase)?;
@@ -989,6 +1043,7 @@ fn configure(conn: &Connection) -> StorageResult<()> {
         .map_err(map_sql)?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(map_sql)?;
+    super::query::register_text_functions(conn).map_err(map_sql)?;
     let fk: i64 = conn
         .query_row("PRAGMA foreign_keys", [], |r| r.get(0))
         .map_err(map_sql)?;
@@ -1081,14 +1136,8 @@ fn validate_v3_schema_shape(conn: &Connection) -> StorageResult<()> {
             return Err(StorageError::IncompatibleDatabase);
         }
     }
-    let reference = Connection::open_in_memory().map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_001).map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_002).map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_003).map_err(map_sql)?;
     for name in TABLES {
-        if table_shape(conn, name)? != table_shape(&reference, name)? {
-            return Err(StorageError::IncompatibleDatabase);
-        }
+        require_reference_shape(conn, name, 3)?;
     }
     let present: i64 = conn
         .query_row(
@@ -1104,16 +1153,7 @@ fn validate_v3_schema_shape(conn: &Connection) -> StorageResult<()> {
 }
 
 fn validate_v4_schema_shape(conn: &Connection) -> StorageResult<()> {
-    let reference = Connection::open_in_memory().map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_001).map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_002).map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_003).map_err(map_sql)?;
-    reference.execute_batch(MIGRATION_004).map_err(map_sql)?;
-    if table_shape(conn, "epg_playlist_guide_optouts")?
-        != table_shape(&reference, "epg_playlist_guide_optouts")?
-    {
-        return Err(StorageError::IncompatibleDatabase);
-    }
+    require_reference_shape(conn, "epg_playlist_guide_optouts", 4)?;
     let bad: i64 = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM epg_playlist_guide_optouts o
@@ -1131,19 +1171,7 @@ fn validate_v4_schema_shape(conn: &Connection) -> StorageResult<()> {
 /// Compare the complete source table including both v5 CHECK clauses and its
 /// due index against the independently constructed canonical migration chain.
 fn validate_v5_schema_shape(conn: &Connection) -> StorageResult<()> {
-    let reference = Connection::open_in_memory().map_err(map_sql)?;
-    for migration in [
-        MIGRATION_001,
-        MIGRATION_002,
-        MIGRATION_003,
-        MIGRATION_004,
-        MIGRATION_005,
-    ] {
-        reference.execute_batch(migration).map_err(map_sql)?;
-    }
-    if table_shape(conn, "iptv_sources")? != table_shape(&reference, "iptv_sources")? {
-        return Err(StorageError::IncompatibleDatabase);
-    }
+    require_reference_shape(conn, "iptv_sources", 5)?;
     let bad: i64 = conn
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM iptv_sources WHERE auto_refresh NOT IN (0,1)
@@ -1207,19 +1235,56 @@ fn validate_reference_schema(
     tables: &[&str],
     include_epg: bool,
 ) -> StorageResult<()> {
-    let reference = Connection::open_in_memory().map_err(|_| StorageError::IncompatibleDatabase)?;
-    reference
-        .execute_batch(MIGRATION_001)
-        .map_err(|_| StorageError::IncompatibleDatabase)?;
-    if include_epg {
-        reference
-            .execute_batch(MIGRATION_002)
-            .map_err(|_| StorageError::IncompatibleDatabase)?;
-    }
+    let version = if include_epg { 2 } else { 1 };
     for table in tables {
-        if table_shape(actual, table)? != table_shape(&reference, table)? {
-            return Err(StorageError::IncompatibleDatabase);
-        }
+        require_reference_shape(actual, table, version)?;
+    }
+    Ok(())
+}
+
+/// Every connection compares its real schema with the approved SQL of this
+/// build. That SQL cannot change while the application runs, so its parsed form
+/// is computed once instead of building in-memory databases for each connection.
+fn require_reference_shape(conn: &Connection, table: &str, version: usize) -> StorageResult<()> {
+    type Shapes = HashMap<String, TableShape>;
+    const MIGRATIONS: [&str; 5] = [
+        MIGRATION_001,
+        MIGRATION_002,
+        MIGRATION_003,
+        MIGRATION_004,
+        MIGRATION_005,
+    ];
+    static REFERENCES: LazyLock<Vec<Option<Shapes>>> = LazyLock::new(|| {
+        let build = |version: usize| -> StorageResult<Shapes> {
+            let reference = Connection::open_in_memory().map_err(map_sql)?;
+            for migration in &MIGRATIONS[..version] {
+                reference.execute_batch(migration).map_err(map_sql)?;
+            }
+            let mut stmt = reference
+                .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+                .map_err(map_sql)?;
+            let names = stmt
+                .query_map([], |row| row.get::<_, String>(0))
+                .map_err(map_sql)?
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .map_err(map_sql)?;
+            names
+                .into_iter()
+                .map(|name| table_shape(&reference, &name).map(|shape| (name, shape)))
+                .collect()
+        };
+        (1..=MIGRATIONS.len())
+            .map(|version| build(version).ok())
+            .collect()
+    });
+    let expected = version
+        .checked_sub(1)
+        .and_then(|index| REFERENCES.get(index))
+        .and_then(Option::as_ref)
+        .and_then(|shapes| shapes.get(table))
+        .ok_or(StorageError::IncompatibleDatabase)?;
+    if table_shape(conn, table)? != *expected {
+        return Err(StorageError::IncompatibleDatabase);
     }
     Ok(())
 }

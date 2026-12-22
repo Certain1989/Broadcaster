@@ -142,7 +142,7 @@ fn observe_o01(
     }
 }
 
-fn storage_error(error: rusqlite::Error) -> EpgError {
+pub(super) fn storage_error(error: rusqlite::Error) -> EpgError {
     match error {
         rusqlite::Error::SqliteFailure(failure, _)
             if failure.code == rusqlite::ErrorCode::DiskFull =>
@@ -367,7 +367,10 @@ fn import_xmltv_scoped<R: BufRead>(
     // TEMP is created in this transaction, dropped before commit or rolled back.
     tx.execute_batch(
         "CREATE TEMP TABLE epg_import_truncated_rowids (
-            programme_rowid INTEGER PRIMARY KEY
+            programme_rowid INTEGER PRIMARY KEY,
+            title INTEGER NOT NULL,
+            subtitle INTEGER NOT NULL,
+            description INTEGER NOT NULL
          );
          CREATE TEMP TABLE epg_import_omissions (
             source_id TEXT COLLATE BINARY NOT NULL,
@@ -478,9 +481,15 @@ fn import_xmltv_scoped<R: BufRead>(
                 retained_description_shortened += usize::from(shortened.description);
                 if shortened.any() {
                     tx.execute(
-                        "INSERT INTO temp.epg_import_truncated_rowids (programme_rowid)
-                         VALUES (?1)",
-                        [programme_rowid],
+                        "INSERT INTO temp.epg_import_truncated_rowids
+                         (programme_rowid,title,subtitle,description)
+                         VALUES (?1,?2,?3,?4)",
+                        params![
+                            programme_rowid,
+                            shortened.title,
+                            shortened.subtitle,
+                            shortened.description
+                        ],
                     )
                     .map_err(storage_error)?;
                     #[cfg(test)]
@@ -626,34 +635,53 @@ fn import_xmltv_scoped<R: BufRead>(
     rows.conflicting_duplicate_rows = conflicting_duplicate_rows;
     check_budget()?;
 
-    // Deferred FKs protect commit. This explicit check supplies the same
-    // typed MissingChannel diagnostic as the legacy snapshot validator.
-    let dangling: i64 = tx
+    // Guides often list programmes of channels that they do not declare. Such a
+    // programme can never be shown, so it is skipped instead of refusing the
+    // rest of the guide. A guide without any usable programme stays refused.
+    const UNKNOWN_CHANNEL: &str = "source_id=?1 AND NOT EXISTS (
+            SELECT 1 FROM epg_channels c
+            WHERE c.source_id=epg_programmes.source_id
+              AND c.channel_id=epg_programmes.channel_id)";
+    let (titles, subtitles, descriptions): (u32, u32, u32) = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM epg_programmes p
-         LEFT JOIN epg_channels c ON c.source_id=p.source_id AND c.channel_id=p.channel_id
-         WHERE p.source_id=?1 AND c.channel_id IS NULL LIMIT 1)",
+            &format!(
+                "SELECT COALESCE(SUM(title),0),COALESCE(SUM(subtitle),0),
+                        COALESCE(SUM(description),0)
+                 FROM temp.epg_import_truncated_rowids WHERE programme_rowid IN
+                 (SELECT rowid FROM epg_programmes WHERE {UNKNOWN_CHANNEL})"
+            ),
             [source_id],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(storage_error)?;
-    if dangling != 0 {
-        return Err(EpgError::MissingChannel);
-    }
-    let omitted_dangling: i64 = tx
-        .query_row(
-            "SELECT EXISTS(
-                SELECT 1 FROM temp.epg_import_omissions o
-                LEFT JOIN epg_channels c
-                    ON c.source_id=o.source_id AND c.channel_id=o.channel_id
-                WHERE c.channel_id IS NULL LIMIT 1
-            )",
-            [],
-            |r| r.get(0),
+    let skipped = tx
+        .execute(
+            &format!("DELETE FROM epg_programmes WHERE {UNKNOWN_CHANNEL}"),
+            [source_id],
         )
         .map_err(storage_error)?;
-    if omitted_dangling != 0 {
-        return Err(EpgError::MissingChannel);
+    let retained = retained - skipped;
+    rows.skipped_unknown_channel = skipped;
+    rows.programmes = retained;
+    rows.truncated_titles -= titles as usize;
+    rows.truncated_subtitles -= subtitles as usize;
+    rows.truncated_descriptions -= descriptions as usize;
+    if retained == 0 {
+        let omitted_unknown: bool = tx
+            .query_row(
+                "SELECT EXISTS(
+                    SELECT 1 FROM temp.epg_import_omissions o
+                    LEFT JOIN epg_channels c
+                        ON c.source_id=o.source_id AND c.channel_id=o.channel_id
+                    WHERE c.channel_id IS NULL LIMIT 1
+                )",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(storage_error)?;
+        if skipped != 0 || omitted_unknown {
+            return Err(EpgError::MissingChannel);
+        }
     }
     // Retained future rows alone may satisfy minimum schedule admission.
     // Check only after omitted identities and channels have been validated.
@@ -1470,6 +1498,7 @@ mod tests {
                 truncated_channel_names: 0,
                 conflicting_duplicate_rows: 0,
                 omitted_c1_programmes: 0,
+                skipped_unknown_channel: 0,
             }
         );
         let failed = import_xmltv(
@@ -1856,6 +1885,78 @@ mod tests {
     }
 
     #[test]
+    fn programmes_of_undeclared_channels_are_skipped_and_counted() {
+        let mut conn = db();
+        let channels = "<channel id='c'><display-name>C</display-name></channel>";
+        let long = "T".repeat(600);
+        let programmes = [
+            programme("missing", &long, Some(&long), Some(&"D".repeat(3000))),
+            programme("c", "Known", None, None),
+            programme("missing", "Other", None, None),
+        ]
+        .concat();
+        // The programmes may come before or after the channel list.
+        for (time, input) in [
+            (1, guide(channels, &programmes)),
+            (2, guide("", &format!("{programmes}{channels}"))),
+        ] {
+            let rows = import_fixture(&mut conn, &input, "source", time, time).unwrap();
+            assert_eq!((rows.programmes, rows.skipped_unknown_channel), (1, 2));
+            assert_eq!(
+                (
+                    rows.truncated_titles,
+                    rows.truncated_subtitles,
+                    rows.truncated_descriptions
+                ),
+                (0, 0, 0)
+            );
+            let stored: (i64, String) = conn
+                .query_row("SELECT count(*),min(title) FROM epg_programmes", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })
+                .unwrap();
+            assert_eq!(stored, (1, "Known".into()));
+            assert_no_temp_marker(&conn);
+        }
+        let none = guide(channels, &programme("missing", "Other", None, None));
+        assert_eq!(
+            import_fixture(&mut conn, &none, "source", 3, 3),
+            Err(EpgError::MissingChannel)
+        );
+    }
+
+    #[test]
+    fn the_standard_header_is_accepted_but_never_an_internal_subset() {
+        let body = String::from_utf8(xml("Show")).unwrap();
+        for header in [
+            "<!DOCTYPE tv SYSTEM \"xmltv.dtd\">",
+            "<?xml version='1.0' encoding='UTF-8'?>\n<!DOCTYPE tv SYSTEM 'http://example.invalid/xmltv.dtd'>",
+            "<!DOCTYPE tv PUBLIC \"-//XMLTV//DTD\" \"xmltv.dtd\">",
+            "<!DOCTYPE tv>",
+        ] {
+            let mut conn = db();
+            import_fixture(&mut conn, &format!("{header}{body}"), "source", 1, 1)
+                .unwrap_or_else(|error| panic!("{header}: {error}"));
+        }
+        let entity = body.replace("Show", "&x;");
+        for refused in [
+            format!("<!DOCTYPE tv [<!ENTITY x 'y'>]>{body}"),
+            format!("<!DOCTYPE tv SYSTEM 'xmltv.dtd' [<!ENTITY x SYSTEM 'file:///etc/passwd'>]>{entity}"),
+            format!("<!DOCTYPE tv SYSTEM 'xmltv.dtd'>{entity}"),
+            format!("<!DOCTYPE html>{body}"),
+            format!("<!DOCTYPE tv><!DOCTYPE tv>{body}"),
+            body.replace("</tv>", "<!DOCTYPE tv></tv>"),
+        ] {
+            let mut conn = db();
+            assert_eq!(
+                import_fixture(&mut conn, &refused, "source", 1, 1),
+                Err(EpgError::InvalidInput),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
     fn cancelled_refresh_keeps_last_good_guide() {
         let mut conn = db();
         let cancel = AtomicBool::new(false);
@@ -2179,7 +2280,7 @@ mod tests {
                 &format!(
                     "{}{}",
                     programme("missing", "Bad&#x85;", None, None),
-                    programme("c", "OK", None, None)
+                    programme("missing", "OK", None, None)
                 ),
             ),
             guide(
@@ -2374,15 +2475,14 @@ mod tests {
                 } else {
                     guide(channels, &format!("{valid}{invalid_programme}"))
                 };
-                assert_eq!(
-                    import_fixture(&mut conn, &attempted, "source", 2, 2).unwrap_err(),
-                    EpgError::MissingChannel
-                );
+                // The omitted element names an unknown channel and changes nothing.
+                let rows = import_fixture(&mut conn, &attempted, "source", 2, 2).unwrap();
+                assert_eq!((rows.programmes, rows.omitted_c1_programmes), (1, 1));
                 assert_eq!(
                     conn.query_row("SELECT title FROM epg_programmes", [], |r| r
                         .get::<_, String>(0))
                         .unwrap(),
-                    "LastGood"
+                    "Present"
                 );
                 assert_no_temp_marker(&conn);
             }

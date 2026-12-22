@@ -6,7 +6,48 @@ use super::{
     model::*,
     storage::{load_channel_detail, map_sql, Storage, StorageError, StorageResult},
 };
-use rusqlite::{params, Connection};
+use adw::glib;
+use rusqlite::{functions::FunctionFlags, params, Connection};
+use unicode_casefold::UnicodeCaseFold;
+
+/// SQLite itself folds the case of ASCII letters only, so "ö" would not find "Ö".
+fn search_key(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    // The same letter can be one character or a base letter with an accent.
+    glib::normalize(text, glib::NormalizeMode::DefaultCompose)
+        .case_fold()
+        .collect()
+}
+
+/// Dictionary order: accented letters sort with their base letter and "ß" with
+/// "ss", instead of after "z".
+fn sort_key(text: &str) -> String {
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
+    }
+    glib::normalize(text, glib::NormalizeMode::Default)
+        .case_fold()
+        .filter(|c| !('\u{300}'..='\u{36f}').contains(c))
+        .collect()
+}
+
+pub(super) fn register_text_functions(conn: &Connection) -> rusqlite::Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8
+        | FunctionFlags::SQLITE_DETERMINISTIC
+        | FunctionFlags::SQLITE_DIRECTONLY;
+    for (name, key) in [
+        ("search_key", search_key as fn(&str) -> String),
+        ("sort_key", sort_key),
+    ] {
+        conn.create_scalar_function(name, 1, flags, move |context| {
+            let text = context.get_raw(0).as_str_or_null()?;
+            Ok(text.map(key))
+        })?;
+    }
+    Ok(())
+}
 
 // An override facet participates only when the corresponding mode is replace.
 // Imported sets take precedence over source default sets (never a union).
@@ -56,8 +97,8 @@ facets AS (
 ),
 matched AS (
   SELECT b.* FROM b
-  WHERE (?1 IS NULL OR instr(lower(b.display_name),lower(?1))>0
-        OR instr(lower(COALESCE(b.eff_group,'')),lower(?1))>0)
+  WHERE (?1 IS NULL OR instr(search_key(b.display_name),search_key(?1))>0
+        OR instr(search_key(COALESCE(b.eff_group,'')),search_key(?1))>0)
     AND (?2 IS NULL OR b.source_id=?2)
     AND (?3=0 OR (?3=2 AND b.eff_group IS NULL) OR (?3=1 AND b.eff_group=?4))
     AND (?5=0 OR (?5=2 AND NOT EXISTS (
@@ -186,8 +227,8 @@ fn query_ids(conn: &Connection, q: &ChannelQuery) -> StorageResult<(Vec<String>,
 fn ordering(sort: SortOrder) -> &'static str {
     match sort {
         SortOrder::PlaylistOrder => "source_order,playlist_order,id",
-        SortOrder::Name => "lower(display_name),source_order,playlist_order,id",
-        SortOrder::Group => "lower(COALESCE(eff_group,'')),source_order,playlist_order,id",
+        SortOrder::Name => "sort_key(display_name),source_order,playlist_order,id",
+        SortOrder::Group => "sort_key(COALESCE(eff_group,'')),source_order,playlist_order,id",
     }
 }
 
@@ -271,8 +312,8 @@ impl Storage {
         let (search, source, group, language, country, region) = args(&q);
         let sql = match dimension {
             FilterDimension::Source => format!("{CORE} SELECT source_id,count(*) FROM matched GROUP BY source_id ORDER BY source_id"),
-            FilterDimension::Group => format!("{CORE} SELECT eff_group,count(*) FROM matched GROUP BY eff_group ORDER BY eff_group IS NULL,eff_group COLLATE NOCASE"),
-            FilterDimension::Region => format!("{CORE} SELECT eff_region,count(*) FROM matched GROUP BY eff_region ORDER BY eff_region IS NULL,eff_region COLLATE NOCASE"),
+            FilterDimension::Group => format!("{CORE} SELECT eff_group,count(*) FROM matched GROUP BY eff_group ORDER BY eff_group IS NULL,sort_key(eff_group),eff_group"),
+            FilterDimension::Region => format!("{CORE} SELECT eff_region,count(*) FROM matched GROUP BY eff_region ORDER BY eff_region IS NULL,sort_key(eff_region),eff_region"),
             FilterDimension::Language | FilterDimension::Country => {
                 let facet = if dimension == FilterDimension::Language { "language" } else { "country" };
                 format!("{CORE}
@@ -285,7 +326,7 @@ impl Storage {
                     WHERE NOT EXISTS (
                         SELECT 1 FROM facets f WHERE f.facet='{facet}' AND f.channel_id=m.id
                     ) HAVING COUNT(*)>0
-                 ) ORDER BY v IS NULL,v COLLATE NOCASE")
+                 ) ORDER BY v IS NULL,sort_key(v),v")
             }
         };
         let mut stmt = conn.prepare(&sql).map_err(map_sql)?;

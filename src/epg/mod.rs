@@ -28,6 +28,7 @@ pub mod network;
 mod network_tests;
 pub mod service;
 pub mod sources;
+mod staged;
 #[cfg(test)]
 mod tests;
 pub mod xmltv;

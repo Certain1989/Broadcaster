@@ -78,6 +78,7 @@ fn safe_code(code: &str) -> &'static str {
         "oversize_duration" => "oversize_duration",
         "encoding" => "encoding",
         "cancelled" => "cancelled",
+        "worker_failed" => "worker_failed",
         "invalid_xml" => "invalid_xml",
         "storage_failed" => "storage_failed",
         "storage_permission" => "storage_permission",

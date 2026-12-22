@@ -7,6 +7,7 @@
 //! critical section on a blocking worker. Before it begins cancellation wins;
 //! after it begins the caller receives the authoritative DB result. Never
 //! claim rollback after a committed transaction.
+use gettextrs::gettext;
 use std::{
     collections::{HashMap, HashSet},
     fmt,
@@ -46,15 +47,15 @@ pub(crate) enum ServiceError {
 }
 impl fmt::Display for ServiceError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+        f.write_str(&match self {
             Self::Fetch(error) => return write!(f, "{error}"),
             Self::Parse(error) => return write!(f, "{error}"),
             Self::Storage(error) => return write!(f, "{error}"),
-            Self::NeedsReauthorization => "Please reselect the local playlist",
-            Self::Cancelled => "Playlist operation cancelled",
-            Self::Declined => "Refresh was declined",
-            Self::ConsentWrite => "Playlist data may have changed, but LAN permission was not saved. Retry the permission change; if revocation storage failed, the old grant may remain after restart.",
-            Self::WorkerFailed => "Playlist worker failed",
+            Self::NeedsReauthorization => gettext("Please reselect the local playlist"),
+            Self::Cancelled => gettext("Playlist operation cancelled"),
+            Self::Declined => gettext("Refresh was declined"),
+            Self::ConsentWrite => gettext("Playlist data may have changed, but LAN permission was not saved. Retry the permission change; if revocation storage failed, the old grant may remain after restart."),
+            Self::WorkerFailed => gettext("Playlist worker failed"),
         })
     }
 }
@@ -206,6 +207,8 @@ struct Inner {
     counter: AtomicU64,
     last_purge_at: AtomicI64,
     events: broadcast::Sender<ServiceEvent>,
+    /// Playlists whose last read text was not UTF-8, see `read_as_legacy_text`.
+    legacy_text: std::sync::Mutex<HashSet<SourceId>>,
 }
 
 #[derive(Clone)]
@@ -236,8 +239,22 @@ impl StreamsService {
                 .map_err(ServiceError::Storage)
         })
         .await?;
+        let service = Self::assemble(storage)?;
+        // Single startup cleanup, off-main via the SQLite blocking worker.
+        // Failed cleanup must never prevent opening a valid existing catalogue.
+        service.purge_expired_missing_if_due().await;
+        Ok(service)
+    }
+
+    /// For staging a backup while the database itself cannot be opened. Every
+    /// other operation of this service reports the storage error.
+    pub(crate) fn for_recovery() -> Result<Self, ServiceError> {
+        Self::assemble(Storage::new())
+    }
+
+    fn assemble(storage: Storage) -> Result<Self, ServiceError> {
         let (events, _) = broadcast::channel(128);
-        let service = Self {
+        Ok(Self {
             inner: Arc::new(Inner {
                 storage,
                 http: fetch::http_client()?,
@@ -245,12 +262,9 @@ impl StreamsService {
                 counter: AtomicU64::new(0),
                 last_purge_at: AtomicI64::new(0),
                 events,
+                legacy_text: std::sync::Mutex::new(HashSet::new()),
             }),
-        };
-        // Single startup cleanup, off-main via the SQLite blocking worker.
-        // Failed cleanup must never prevent opening a valid existing catalogue.
-        service.purge_expired_missing_if_due().await;
-        Ok(service)
+        })
     }
 
     /// No daemon: a weak process-lifetime GLib task performs off-main due
@@ -326,6 +340,23 @@ impl StreamsService {
         self.db(move |storage| {
             super::backup::prepare_import_cancellable(&storage, &source, &cancelled)
                 .map_err(Into::into)
+        })
+        .await
+    }
+
+    pub(crate) async fn recovery_copies(
+        &self,
+    ) -> Result<Vec<super::backup::RecoveryCopy>, ServiceError> {
+        self.db(|storage| super::backup::recovery_copies(&storage).map_err(Into::into))
+            .await
+    }
+
+    pub(crate) async fn delete_recovery_copy(
+        &self,
+        copy: super::backup::RecoveryCopy,
+    ) -> Result<(), ServiceError> {
+        self.db(move |storage| {
+            super::backup::delete_recovery_copy(&storage, &copy).map_err(Into::into)
         })
         .await
     }
@@ -575,15 +606,36 @@ impl StreamsService {
         bytes: Vec<u8>,
         base: Option<String>,
     ) -> Result<ValidatedSnapshot, ServiceError> {
-        crate::utils::tokio(async move {
+        let key = id.clone();
+        let (snapshot, legacy) = crate::utils::tokio(async move {
             tokio::task::spawn_blocking(move || {
                 let parsed = parse_playlist(&bytes, base.as_deref())?;
-                ValidatedSnapshot::new(id, parsed.channels).map_err(ServiceError::Storage)
+                let legacy = parsed.uses_legacy_encoding();
+                ValidatedSnapshot::new(id, parsed.channels)
+                    .map(|snapshot| (snapshot, legacy))
+                    .map_err(ServiceError::Storage)
             })
             .await
             .map_err(|_| ServiceError::WorkerFailed)?
         })
-        .await
+        .await?;
+        if let Ok(mut sources) = self.inner.legacy_text.lock() {
+            if legacy {
+                sources.insert(key);
+            } else {
+                sources.remove(&key);
+            }
+        }
+        Ok(snapshot)
+    }
+
+    /// Whether the last read of this playlist had to assume an older text
+    /// encoding, so the user can be told to check the channel names.
+    pub(crate) fn read_as_legacy_text(&self, id: &str) -> bool {
+        self.inner
+            .legacy_text
+            .lock()
+            .is_ok_and(|sources| sources.contains(id))
     }
 
     async fn load(
