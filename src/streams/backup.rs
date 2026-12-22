@@ -964,15 +964,24 @@ fn apply_pending_with_sync(
     }
     // Until the restore is finished, the candidate keeps its own name. If the
     // database is the same file, it is the imported backup and nothing else.
-    let installed = match (optional_state(database)?, optional_state(&candidate)) {
+    let current = optional_state(database)?;
+    let installed = match (&current, optional_state(&candidate)) {
         (Some(current), Ok(Some(candidate))) => current.is_same_file(&candidate),
+        _ => false,
+    };
+    // Only a return to the previous database makes these two the same file. If
+    // it was interrupted, it is completed and the restore does not start again.
+    let returned = match (&current, optional_state(&recovery)?) {
+        (Some(current), Some(recovery)) => current.is_same_file(&recovery),
         _ => false,
     };
     // The candidate can also be missing or damaged: it was removed, or an older
     // version was interrupted after it had moved the candidate into place.
-    if installed || verify_snapshot(&candidate, false).is_err() {
-        return_to_previous(database, &recovery, installed)?;
-        if installed {
+    let intact = verify_snapshot(&candidate, false).is_ok();
+    if installed || returned || !intact {
+        return_to_previous(database, &recovery, current.filter(|_| installed))?;
+        if installed || intact {
+            sync(parent)?;
             fs::remove_file(&candidate).map_err(|_| StorageError::StorageFailure)?;
             sync(parent)?;
         }
@@ -1021,13 +1030,14 @@ fn apply_pending_with_sync(
     } else {
         fs::hard_link(&candidate, database).map_err(|_| StorageError::StorageFailure)?;
     }
+    let installed = FileState::of(database)?;
     sync(parent)?;
     let valid = Storage::at(database)
         .connect()
         .and_then(|connection| storage::validate_snapshot_schema(&connection, SCHEMA_VERSION))
         .is_ok();
     if !valid {
-        return_to_previous(database, &recovery, true)?;
+        return_to_previous(database, &recovery, Some(installed))?;
     }
     // From here on, the next start accepts the database as it is.
     fs::remove_file(&candidate).map_err(|_| StorageError::StorageFailure)?;
@@ -1040,15 +1050,24 @@ fn apply_pending_with_sync(
 }
 
 /// Ends an interrupted restore of a usable database without its backup.
-/// `installed` means that the database is the imported backup, which may be
-/// replaced. Any other file stays, because nothing proves where it comes from.
-fn return_to_previous(database: &Path, recovery: &Path, installed: bool) -> StorageResult<()> {
-    if optional_state(recovery)?.is_none() {
-        // No recovery means replacement has never begun. Refuse to
-        // discard a marker unless the original SQLite DB is sound.
+/// `installed` is the state of the database if it is the imported backup, which
+/// may be replaced. Any other file stays, because nothing proves where it comes
+/// from.
+fn return_to_previous(
+    database: &Path,
+    recovery: &Path,
+    installed: Option<FileState>,
+) -> StorageResult<()> {
+    let Some(previous) = optional_state(recovery)? else {
+        // No recovery means replacement has never begun. Refuse to discard a
+        // marker unless the original SQLite DB is sound. Opening it for writing
+        // could apply a journal that belongs to another file, so check first.
+        if storage::is_unusable(database)? {
+            return Err(StorageError::SnapshotMismatch);
+        }
         let original = Storage::at(database).connect()?;
         return storage::validate_snapshot_schema(&original, SCHEMA_VERSION);
-    }
+    };
     let Some(current) = optional_state(database)? else {
         drop(verify_snapshot(recovery, false)?);
         if stand_alone(database).is_err() {
@@ -1058,10 +1077,15 @@ fn return_to_previous(database: &Path, recovery: &Path, installed: bool) -> Stor
         fs::hard_link(recovery, database).map_err(|_| StorageError::StorageFailure)?;
         return sync_dir(database.parent().ok_or(StorageError::InvalidInput)?);
     };
-    if installed || current.is_same_file(&FileState::of(recovery)?) {
+    if current.is_same_file(&previous) {
         drop(verify_snapshot(recovery, false)?);
-        // SQLite would apply a leftover journal to the previous database.
-        if stand_alone(database).is_err() {
+        return stand_alone(database).map_err(|_| StorageError::SnapshotMismatch);
+    }
+    if installed.is_some() {
+        drop(verify_snapshot(recovery, false)?);
+        // The verification takes a while, so look at the database again. SQLite
+        // would also apply a leftover journal to the previous database.
+        if optional_state(database)? != installed || stand_alone(database).is_err() {
             return Err(StorageError::SnapshotMismatch);
         }
         return replace_with(recovery, database);
@@ -2076,6 +2100,145 @@ mod tests {
                 assert_eq!(source_name(&Storage::at(&request.recovery)), "old");
                 assert!(!request.candidate.exists() && !sandbox.0.join(REQUEST).exists());
             }
+        }
+    }
+
+    #[test]
+    fn an_interrupted_return_to_the_previous_database_is_completed() {
+        // After the return, after removing the import, after removing the request.
+        for step in 1..=3 {
+            let sandbox = Sandbox::new();
+            let (storage, request) = interrupted_restore(&sandbox, 4);
+            let mut calls = 0;
+            let interrupted = apply_pending_with_sync(storage.database_path(), |_| {
+                calls += 1;
+                if calls == step {
+                    Err(StorageError::StorageFailure)
+                } else {
+                    Ok(())
+                }
+            });
+            assert!(interrupted.is_err() && calls == step);
+            assert_eq!(request.candidate.exists(), step == 1);
+            for _ in 0..2 {
+                apply_pending(storage.database_path()).unwrap();
+                assert_eq!(source_name(&storage), "old", "{step}");
+                assert_eq!(source_name(&Storage::at(&request.recovery)), "old");
+                assert!(!request.candidate.exists() && !sandbox.0.join(REQUEST).exists());
+            }
+        }
+    }
+
+    /// Another process replaces the restored database while it is checked.
+    #[test]
+    fn a_file_that_appears_during_the_return_is_not_overwritten() {
+        // While the recovery copy is verified.
+        let sandbox = Sandbox::new();
+        let (storage, request) = interrupted_restore(&sandbox, 4);
+        let installed = optional_state(storage.database_path()).unwrap();
+        fs::remove_file(storage.database_path()).unwrap();
+        write_private(storage.database_path(), b"unknown");
+        let before = files(&sandbox);
+        assert_eq!(
+            return_to_previous(storage.database_path(), &request.recovery, installed),
+            Err(StorageError::SnapshotMismatch)
+        );
+        assert_eq!(files(&sandbox), before);
+
+        // Directly after the replacement. The first start stops before it.
+        let sandbox = Sandbox::new();
+        let (storage, request) = interrupted_restore(&sandbox, 3);
+        let mut before = None;
+        let result = apply_pending_with_sync(storage.database_path(), |_| {
+            if before.is_none() {
+                fs::remove_file(storage.database_path()).unwrap();
+                write_private(storage.database_path(), b"unknown");
+                before = Some(files(&sandbox));
+            }
+            Ok(())
+        });
+        assert_eq!(result, Err(StorageError::SnapshotMismatch));
+        assert_eq!(Some(files(&sandbox)), before);
+        assert!(request.candidate.exists() && sandbox.0.join(REQUEST).exists());
+    }
+
+    /// The backup is gone and no recovery copy exists yet. SQLite would apply a
+    /// journal next to the database as soon as it is opened for writing.
+    #[test]
+    fn a_journal_next_to_an_unknown_database_is_never_applied() {
+        let request = |sandbox: &Sandbox, broken: bool| {
+            let candidate = random_file(&sandbox.0, CANDIDATE_PREFIX);
+            if broken {
+                write_private(&candidate, b"broken");
+            }
+            let name = |path: &Path| path.file_name().unwrap().to_str().unwrap().to_owned();
+            let recovery = random_file(&sandbox.0, RECOVERY_PREFIX);
+            let text = format!(
+                "{REPLACE_USABLE}\n{}\n{}\n",
+                name(&candidate),
+                name(&recovery)
+            );
+            write_private(&sandbox.0.join(REQUEST), text.as_bytes());
+        };
+        for broken in [false, true] {
+            // The other application itself was interrupted.
+            for preparation in ["PRAGMA application_id=1234", "PRAGMA user_version=99"] {
+                let sandbox = Sandbox::new();
+                let crashed = interrupted_write(&sandbox, preparation);
+                request(&sandbox, broken);
+                let before = files(&sandbox);
+                assert!(apply_pending(crashed.database_path()).is_err());
+                assert_eq!(files(&sandbox), before, "{preparation}");
+            }
+
+            // Broadcaster was interrupted, and only then the file was replaced.
+            for id in [5678, APPLICATION_ID] {
+                let sandbox = Sandbox::new();
+                let fill = |storage: &Storage, label: &str| {
+                    storage.initialize().unwrap();
+                    let sql = format!(
+                        "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<600)
+                         INSERT INTO epg_sources
+                         (id,name,origin_kind,origin_locator,created_at,updated_at)
+                         SELECT 's'||i,'{label}'||i,'local_file','/{label}/'||i,1,1 FROM n"
+                    );
+                    storage.connect().unwrap().execute_batch(&sql).unwrap();
+                };
+                let storage = sandbox.storage();
+                fill(&storage, "original");
+                let writer = storage.connect().unwrap();
+                writer
+                    .execute_batch(
+                        "PRAGMA cache_size=1; PRAGMA cache_spill=ON; BEGIN IMMEDIATE;
+                         UPDATE epg_sources SET name='u'||name, origin_locator='/other/'||id;",
+                    )
+                    .unwrap();
+                let live = sandbox.0.join("crashed.sqlite3");
+                let journal = sidecar(&live, "-journal");
+                fs::copy(sidecar(storage.database_path(), "-journal"), &journal).unwrap();
+                drop(writer);
+                assert!(fs::metadata(journal).unwrap().len() > 10_000);
+                let other = Storage::at(sandbox.0.join("other.sqlite3"));
+                fill(&other, "personal");
+                other
+                    .connect()
+                    .unwrap()
+                    .execute_batch(&format!("PRAGMA application_id={id}"))
+                    .unwrap();
+                fs::rename(other.database_path(), &live).unwrap();
+                request(&sandbox, broken);
+                let before = files(&sandbox);
+                assert!(apply_pending(&live).is_err());
+                assert_eq!(files(&sandbox), before, "{id}");
+            }
+
+            // Broadcaster's own interrupted write is still rolled back.
+            let sandbox = Sandbox::new();
+            let crashed = interrupted_write(&sandbox, "");
+            request(&sandbox, broken);
+            apply_pending(crashed.database_path()).unwrap();
+            assert_eq!(source_name(&crashed), "before");
+            assert!(!sandbox.0.join(REQUEST).exists());
         }
     }
 
