@@ -29,7 +29,7 @@ use crate::{
         storage::StorageError,
         view::TvStreamsView,
     },
-    utils::spawn,
+    utils::{spawn, N_},
 };
 
 fn parent(view: &TvStreamsView) -> Option<gtk::Window> {
@@ -217,7 +217,7 @@ fn region(code: &str, label: &str) -> Result<Option<Region>, &'static str> {
         .as_ref()
         .is_some_and(|value| value.validate().is_err())
     {
-        return Err("Invalid region (maximum 64 code / 128 label bytes)");
+        return Err(N_("Invalid region (maximum 64 code / 128 label bytes)"));
     }
     Ok(result)
 }
@@ -707,20 +707,20 @@ fn read_playlist_guide_details_batch(
     use crate::epg::bindings::playlist_guide_choice;
     let snapshot = conn
         .unchecked_transaction()
-        .map_err(|_| "Cannot read programme guide selection")?;
+        .map_err(|_| N_("Cannot read programme guide selection"))?;
     let shared: Option<String> = snapshot
         .query_row(
             "SELECT shared_guide_source_id FROM epg_settings WHERE singleton=1",
             [],
             |r| r.get(0),
         )
-        .map_err(|_| "Cannot read shared guide")?;
+        .map_err(|_| N_("Cannot read shared guide"))?;
     let mut options_stmt = snapshot
         .prepare(
             "SELECT id,name,enabled,last_success_at FROM epg_sources
              ORDER BY name COLLATE NOCASE,id",
         )
-        .map_err(|_| "Cannot enumerate programme guides")?;
+        .map_err(|_| N_("Cannot enumerate programme guides"))?;
     let options = options_stmt
         .query_map([], |r| {
             Ok(GuideChoiceOption {
@@ -730,9 +730,9 @@ fn read_playlist_guide_details_batch(
                 imported: r.get::<_, Option<i64>>(3)?.is_some(),
             })
         })
-        .map_err(|_| "Cannot enumerate programme guides")?
+        .map_err(|_| N_("Cannot enumerate programme guides"))?
         .collect::<rusqlite::Result<Vec<_>>>()
-        .map_err(|_| "Cannot enumerate programme guides")?;
+        .map_err(|_| N_("Cannot enumerate programme guides"))?;
     // Share a single immutable catalogue across all playlist summaries; only
     // an Arc handle is cloned, not the whole guide list for each playlist.
     let options: std::sync::Arc<[GuideChoiceOption]> = std::sync::Arc::from(options);
@@ -756,15 +756,15 @@ fn read_playlist_guide_details_batch(
             AND ec.channel_id=COALESCE(o.guide_channel_id,a.guide_channel_id,c.tvg_id)
          WHERE c.source_id=?1 AND c.is_present=1",
         )
-        .map_err(|_| "Cannot calculate programme coverage")?;
+        .map_err(|_| N_("Cannot calculate programme coverage"))?;
     let results = playlists
         .iter()
         .map(|playlist| {
             let choice = playlist_guide_choice(&snapshot, playlist)
-                .map_err(|_| "Playlist guide selection unavailable")?;
+                .map_err(|_| N_("Playlist guide selection unavailable"))?;
             let (total, matched): (i64, i64) = count_stmt
                 .query_row([playlist], |r| Ok((r.get(0)?, r.get(1)?)))
-                .map_err(|_| "Cannot calculate programme coverage")?;
+                .map_err(|_| N_("Cannot calculate programme coverage"))?;
             Ok(GuideChoiceDetails {
                 choice,
                 options: options.clone(),
@@ -777,7 +777,7 @@ fn read_playlist_guide_details_batch(
     drop(count_stmt);
     snapshot
         .commit()
-        .map_err(|_| "Cannot finalize programme guide read")?;
+        .map_err(|_| N_("Cannot finalize programme guide read"))?;
     Ok(results)
 }
 
@@ -789,11 +789,11 @@ async fn load_playlist_guide_details_batch(
             let storage = crate::streams::storage::Storage::new();
             let conn = storage
                 .connect()
-                .map_err(|_| "Cannot read programme guide selection")?;
+                .map_err(|_| N_("Cannot read programme guide selection"))?;
             read_playlist_guide_details_batch(&conn, &playlists)
         })
         .await
-        .map_err(|_| "Programme guide worker unavailable")?
+        .map_err(|_| N_("Programme guide worker unavailable"))?
     })
     .await
 }
@@ -803,7 +803,7 @@ async fn load_playlist_guide_details(playlist: String) -> Result<GuideChoiceDeta
         .await?
         .into_iter()
         .next()
-        .ok_or("Playlist guide selection unavailable")?
+        .ok_or(N_("Playlist guide selection unavailable"))?
 }
 
 async fn save_playlist_guide_choice(
@@ -818,10 +818,10 @@ async fn save_playlist_guide_choice(
             };
             let mut conn = crate::streams::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Cannot open programme data")?;
+                .map_err(|_| N_("Cannot open programme data"))?;
             let at = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
-                .map_err(|_| "Invalid system clock")?
+                .map_err(|_| N_("Invalid system clock"))?
                 .as_secs() as i64;
             set_playlist_guide_choice_if_unchanged(
                 &mut conn,
@@ -835,11 +835,11 @@ async fn save_playlist_guide_choice(
                 BindingError::ApprovalRequired => {
                     "Guide selection changed; close and reopen to review before applying"
                 }
-                _ => "Programme guide selection changed or unavailable",
+                _ => N_("Programme guide selection changed or unavailable"),
             })
         })
         .await
-        .map_err(|_| "Programme guide worker unavailable")?
+        .map_err(|_| N_("Programme guide worker unavailable"))?
     })
     .await
 }
@@ -1928,7 +1928,7 @@ pub(crate) fn load_manager(
             .await
             .unwrap_or_else(|_| {
                 (0..sources.len())
-                    .map(|_| Err("Guide status unavailable"))
+                    .map(|_| Err(N_("Guide status unavailable")))
                     .collect()
             });
             if view.manager_generation() != generation {

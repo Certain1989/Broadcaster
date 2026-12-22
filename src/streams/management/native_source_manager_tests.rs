@@ -1975,3 +1975,129 @@ fn guide_manager_coverage_respects_optout_manual_target_and_other_playlist() {
     assert_eq!(deleted[0].as_ref().unwrap().matched, 0);
     assert_eq!(deleted[1].as_ref().unwrap().matched, 0);
 }
+
+/// Opens the copies from the manager with a remote, keeps one and deletes one.
+fn native_recovery_copies(width: i32, height: i32) {
+    adw::init().expect("native display");
+    let resource =
+        gio::Resource::from_data(&glib::Bytes::from_static(crate::GRESOURCE_BYTES)).unwrap();
+    gio::resources_register(&resource);
+    let fixture = Fixture::new(1);
+    let copy = |prefix: &str, seconds: u64| {
+        let path = fixture
+            .dir
+            .join(format!("{prefix}{}.sqlite3", uuid::Uuid::new_v4()));
+        let file = fs::File::create(&path).unwrap();
+        file.set_len(1_500_000).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+        path
+    };
+    let newest = copy(".broadcaster-d1-damaged-", 1_800_000_000);
+    let oldest = copy(".broadcaster-d1-recovery-", 1_700_000_000);
+    let service = glib::MainContext::default()
+        .block_on(StreamsService::with_storage(fixture.storage.clone()))
+        .expect("real SQLite service");
+    let app = TvApplication::new();
+    app.register(None::<&gio::Cancellable>)
+        .expect("application register");
+    let win = crate::window::TvWindow::new(&app);
+    win.set_default_size(width, height);
+    win.present();
+    spin();
+    descendants(win.upcast_ref())
+        .into_iter()
+        .find_map(|w| w.downcast::<adw::ViewStack>().ok())
+        .expect("real window page stack")
+        .set_visible_child_name("streams");
+    spin();
+    let view = find_view(win.upcast_ref()).expect("real My Channels view");
+    view.source_manager_install_test_service(service);
+
+    let sheet_named = |title: &str| {
+        descendants(win.upcast_ref())
+            .into_iter()
+            .filter_map(|w| w.downcast::<adw::Dialog>().ok())
+            .find(|dialog| dialog.is_mapped() && dialog.title() == title)
+    };
+    let buttons = |dialog: &adw::Dialog, label: &str| -> Vec<gtk::Button> {
+        descendants(dialog.upcast_ref())
+            .into_iter()
+            .filter_map(|w| w.downcast::<gtk::Button>().ok())
+            .filter(|button| button.label().is_some_and(|text| text == label))
+            .collect()
+    };
+    let list_with = |count: usize| {
+        until("recovery copies listed", || {
+            sheet_named("Recovery Copies")
+                .is_some_and(|dialog| buttons(&dialog, "Delete").len() == count)
+        });
+        sheet_named("Recovery Copies").unwrap()
+    };
+
+    let (manager, _) = open(&view, &win, 1);
+    assert!(buttons(&manager, "Backup / Restore")[0].grab_focus());
+    inject("Return");
+    until("database actions", || {
+        sheet_named("Database Backup and Restore").is_some()
+    });
+    let actions = sheet_named("Database Backup and Restore").unwrap();
+    assert!(buttons(&actions, "Import and Replace Database")[0].grab_focus());
+    inject("Down");
+    assert!(buttons(&actions, "Manage Recovery Copies")[0].has_focus());
+    inject("Return");
+
+    // Declining keeps the file and returns to the list.
+    let list = list_with(2);
+    let delete = buttons(&list, "Delete");
+    assert!(delete[0].grab_focus());
+    inject("Down");
+    assert!(delete[1].has_focus(), "Down reaches the next copy");
+    inject("Down");
+    assert!(
+        buttons(&list, "Close")[0].has_focus(),
+        "Down leaves the list"
+    );
+    inject("Up");
+    inject("Up");
+    assert!(delete[0].has_focus(), "Up returns to the first copy");
+    inject("Return");
+    until("confirmation", || {
+        sheet_named("Delete Recovery Copy?").is_some()
+    });
+    let confirmation = sheet_named("Delete Recovery Copy?").unwrap();
+    assert!(
+        buttons(&confirmation, "Keep Copy")[0].has_focus(),
+        "the harmless choice is focused first"
+    );
+    inject("Return");
+    let list = list_with(2);
+    assert!(newest.exists() && oldest.exists());
+
+    assert!(buttons(&list, "Delete")[0].grab_focus());
+    inject("Return");
+    until("second confirmation", || {
+        sheet_named("Delete Recovery Copy?").is_some()
+    });
+    inject("Right");
+    inject("Return");
+    let list = list_with(1);
+    assert!(!newest.exists(), "the newest copy is listed first");
+    assert!(oldest.exists(), "only the selected copy is deleted");
+
+    inject("XF86Back");
+    until("Back closes the list", || !list.is_mapped());
+    assert!(manager.is_mapped(), "the manager stays open");
+    win.destroy();
+}
+
+#[test]
+#[ignore = "real GTK/XTest and SQLite service"]
+fn native_recovery_copies_640_480() {
+    native_recovery_copies(640, 480);
+}
+#[test]
+#[ignore = "real GTK/XTest and SQLite service"]
+fn native_recovery_copies_1280_800() {
+    native_recovery_copies(1280, 800);
+}

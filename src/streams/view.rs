@@ -1120,8 +1120,7 @@ impl TvStreamsView {
                     "{} (0)",
                     names
                         .get(id.as_str())
-                        .copied()
-                        .unwrap_or("Unavailable source")
+                        .map_or_else(|| gettext("Unavailable source"), |name| (*name).to_owned())
                 ));
                 source_values.push(Some(id.clone()));
             }

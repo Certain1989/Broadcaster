@@ -91,6 +91,10 @@ mod imp {
     }
 
     impl TvPreferencesDialog {
+        #[cfg(test)]
+        pub(super) fn quality_row(&self) -> adw::ComboRow {
+            self.playback_quality_row.get()
+        }
         fn update_video_player_display_name(&self) {
             let name = self.settings.video_player_name();
             let id = self.settings.video_player_id();
@@ -219,5 +223,32 @@ glib::wrapper! {
 impl TvPreferencesDialog {
     pub fn new() -> Self {
         glib::Object::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::DefaultPlaybackQuality;
+
+    #[test]
+    #[ignore = "requires mapped GTK and disposable GSettings"]
+    fn native_quality_row_and_setting_follow_each_other() {
+        adw::init().expect("native display");
+        let dialog = TvPreferencesDialog::new();
+        let row = dialog.imp().quality_row();
+        let settings = TvSettings::get();
+        assert_eq!(row.selected(), 0);
+        for (index, quality) in [
+            (2, DefaultPlaybackQuality::Low),
+            (1, DefaultPlaybackQuality::Medium),
+            (0, DefaultPlaybackQuality::High),
+        ] {
+            row.set_selected(index);
+            assert_eq!(settings.default_playback_quality(), quality);
+        }
+        row.set_selected(1);
+        let reopened = TvPreferencesDialog::new();
+        assert_eq!(reopened.imp().quality_row().selected(), 1);
     }
 }

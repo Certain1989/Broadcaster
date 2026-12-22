@@ -14,7 +14,7 @@ use super::{
     xmltv::StreamedRows,
 };
 
-use crate::utils::spawn;
+use crate::utils::{spawn, N_};
 
 static SHARED_MANAGER: OnceLock<tokio::sync::OnceCell<GlobalGuideManager>> = OnceLock::new();
 
@@ -326,16 +326,16 @@ async fn save_default_guide(source_id: Option<String>) -> Result<(), &'static st
         tokio::task::spawn_blocking(move || {
             let mut conn = crate::streams::storage::Storage::new()
                 .connect()
-                .map_err(|_| "Cannot open programme data")?;
+                .map_err(|_| N_("Cannot open programme data"))?;
             super::bindings::set_shared_guide(
                 &mut conn,
                 super::bindings::ConfirmedGuideSelection::after_user_confirmation(),
                 source_id.as_deref(),
             )
-            .map_err(|_| "Programme guide changed or is unavailable")
+            .map_err(|_| N_("Programme guide changed or is unavailable"))
         })
         .await
-        .map_err(|_| "Programme guide worker unavailable")?
+        .map_err(|_| N_("Programme guide worker unavailable"))?
     })
     .await
 }
@@ -1201,7 +1201,7 @@ pub fn show_guide_manager_with_close(parent: &gtk::Window, on_close: impl Fn() +
         let service = match ensure_started().await {
             Ok(service) => service,
             Err(_) => {
-                crate::utils::show_error("Unable to open programme guide configuration");
+                crate::utils::show_error(&gettext("Unable to open programme guide configuration"));
                 return;
             }
         };
