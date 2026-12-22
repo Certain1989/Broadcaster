@@ -37,18 +37,35 @@ fn unix_now() -> i64 {
     glib::DateTime::now_utc().map_or(0, |now| now.to_unix())
 }
 
-/// The programme that is on air, or the one that has just ended.
+fn is_outdated(end_time: i64, now: i64) -> bool {
+    end_time + ENDED_PROGRAMME_GRACE_SECONDS <= now
+}
+
+/// The programme that is on air, or the one that has just ended. A programme
+/// that starts later is not the current one.
 fn current_show(shows: &[Show], now: i64) -> Option<&Show> {
+    let started = || {
+        shows
+            .iter()
+            .filter(|show| show.start_time.unix_timestamp() <= now)
+    };
+    started()
+        .filter(|show| show.end_time.unix_timestamp() > now)
+        .max_by_key(|show| show.start_time)
+        .or_else(|| {
+            started()
+                .filter(|show| !is_outdated(show.end_time.unix_timestamp(), now))
+                .max_by_key(|show| show.end_time)
+        })
+}
+
+/// The start of the next programme, if upstream already knows it.
+fn next_start(shows: &[Show], now: i64) -> Option<i64> {
     shows
         .iter()
-        .find(|show| {
-            (show.start_time.unix_timestamp()..show.end_time.unix_timestamp()).contains(&now)
-        })
-        .or_else(|| {
-            shows
-                .iter()
-                .find(|show| show.end_time.unix_timestamp() + ENDED_PROGRAMME_GRACE_SECONDS > now)
-        })
+        .map(|show| show.start_time.unix_timestamp())
+        .filter(|&start| start > now)
+        .min()
 }
 
 /// When to ask again for the programme of each channel. Successful requests are
@@ -63,8 +80,9 @@ impl ProgrammeRetries {
     }
 
     /// `spread` keeps channels whose programmes end together, and all other
-    /// installations, from asking at the same moment.
-    fn record(&mut self, id: &str, end_time: i64, now: i64, spread: i64) {
+    /// installations, from asking at the same moment. `next_start` ends a gap
+    /// between two programmes earlier than the backoff would.
+    fn record(&mut self, id: &str, end_time: i64, next_start: Option<i64>, now: i64, spread: i64) {
         if end_time > now {
             self.0.insert(id.to_owned(), (0, end_time + spread));
             return;
@@ -72,7 +90,8 @@ impl ProgrammeRetries {
         let attempts = self.0.get(id).map_or(0, |&(attempts, _)| attempts);
         let delay = FIRST_RETRY_SECONDS
             .saturating_mul(1 << attempts.min(6))
-            .min(LONGEST_RETRY_SECONDS);
+            .min(LONGEST_RETRY_SECONDS)
+            .min(next_start.map_or(i64::MAX, |start| (start - now).max(0)));
         self.0.insert(
             id.to_owned(),
             (attempts.saturating_add(1), now + delay + spread),
@@ -104,16 +123,20 @@ async fn fetch_shows(client: Arc<Zapp>, ids: Vec<ChannelId>) -> Vec<Option<Vec<S
         .await
 }
 
+/// Do not present a programme that ended long ago as the current one.
+fn remove_outdated_show(channel: &ChannelObject, now: i64) {
+    if channel.end_time() > 0 && is_outdated(channel.end_time(), now) {
+        channel.set_title(None::<String>);
+        channel.set_subtitle(None::<String>);
+        channel.set_description(None::<String>);
+        channel.set_start_time(0);
+        channel.set_end_time(0);
+    }
+}
+
 fn apply_shows(channel: &ChannelObject, shows: Option<&[Show]>, now: i64) {
     let Some(show) = shows.and_then(|shows| current_show(shows, now)) else {
-        // Nothing newer is known. Do not present a programme that ended long ago.
-        if channel.end_time() > 0 && channel.end_time() + ENDED_PROGRAMME_GRACE_SECONDS <= now {
-            channel.set_title(None::<String>);
-            channel.set_subtitle(None::<String>);
-            channel.set_description(None::<String>);
-            channel.set_start_time(0);
-            channel.set_end_time(0);
-        }
+        remove_outdated_show(channel, now);
         return;
     };
     channel.set_title(Some(show.title.as_str()));
@@ -202,7 +225,7 @@ mod imp {
                         &channel_info.stream_url,
                     );
                     apply_shows(&channel, shows.as_deref(), now);
-                    self.record_request(&channel, now);
+                    self.record_request(&channel, shows.as_deref(), now);
                     channel
                 })
                 .collect::<gio::ListStore>();
@@ -210,10 +233,11 @@ mod imp {
             Ok(channel_objects)
         }
 
-        fn record_request(&self, channel: &ChannelObject, now: i64) {
+        fn record_request(&self, channel: &ChannelObject, shows: Option<&[Show]>, now: i64) {
             self.retries.borrow_mut().record(
                 &channel.id(),
                 channel.end_time(),
+                shows.and_then(|shows| next_start(shows, now)),
                 now,
                 glib::random_int_range(5, 30).into(),
             );
@@ -222,10 +246,23 @@ mod imp {
         /// Replaces programmes that have ended. Only the texts of the existing
         /// cards change, so the focus and an expanded card stay as they are.
         async fn update_programmes(&self) {
-            if !self.obj().is_mapped() || self.updating_programmes.get() {
+            if !self.obj().is_mapped() {
                 return;
             }
             let now = unix_now();
+            // Independent of running requests and of the time between them.
+            for channel in self
+                .channels
+                .borrow()
+                .iter()
+                .flat_map(|channels| channels.iter::<ChannelObject>())
+                .flatten()
+            {
+                remove_outdated_show(&channel, now);
+            }
+            if self.updating_programmes.get() {
+                return;
+            }
             let due: Vec<ChannelObject> = {
                 let channels = self.channels.borrow();
                 let retries = self.retries.borrow();
@@ -254,7 +291,7 @@ mod imp {
             let now = unix_now();
             for (channel, shows) in due.iter().zip(shows) {
                 apply_shows(channel, shows.as_deref(), now);
-                self.record_request(channel, now);
+                self.record_request(channel, shows.as_deref(), now);
             }
         }
 
@@ -729,9 +766,58 @@ mod programme_update_tests {
     }
 
     #[test]
+    fn a_gap_shows_no_programme_and_ends_with_the_next_one() {
+        let channel = ChannelObject::new("a", "A", "https://example.invalid/a");
+        let shows = [show("Later", 3000, 4000), show("Next", 2000, 3000)];
+        apply_shows(&channel, Some(&shows), 1500);
+        assert_eq!((channel.title(), channel.end_time()), (None, 0));
+        assert_eq!(next_start(&shows, 1500), Some(2000));
+
+        // The start of the next programme comes before a long backoff.
+        let mut retries = ProgrammeRetries::default();
+        for _ in 0..7 {
+            retries.record("a", 0, None, 1500, 0);
+        }
+        assert!(!retries.is_due("a", 0, 5000));
+        retries.record("a", 0, next_start(&shows, 1500), 1500, 5);
+        assert!(!retries.is_due("a", 0, 2004));
+        assert!(retries.is_due("a", 0, 2005));
+        // Without a known start the normal backoff applies.
+        let mut retries = ProgrammeRetries::default();
+        retries.record("a", 0, Some(9000), 1500, 0);
+        assert!(retries.is_due("a", 0, 1560));
+    }
+
+    #[test]
+    fn the_order_of_the_programmes_does_not_matter() {
+        let shows = [
+            show("Long ago", 0, 1000),
+            show("Ended last", 1500, 2000),
+            show("Ended before", 1000, 1500),
+            show("Later", 2500, 3000),
+        ];
+        assert_eq!(current_show(&shows, 2100).unwrap().title, "Ended last");
+        assert_eq!(current_show(&shows, 2500).unwrap().title, "Later");
+        // The special broadcast interrupts the longer one.
+        let shows = [show("Special", 1200, 1300), show("Long", 1000, 2000)];
+        assert_eq!(current_show(&shows, 1250).unwrap().title, "Special");
+        assert_eq!(current_show(&shows, 1300).unwrap().title, "Long");
+    }
+
+    #[test]
+    fn an_ended_programme_disappears_without_an_answer() {
+        let channel = ChannelObject::new("a", "A", "https://example.invalid/a");
+        apply_shows(&channel, Some(&[show("Ended", 1000, 2000)]), 1500);
+        remove_outdated_show(&channel, 2000 + ENDED_PROGRAMME_GRACE_SECONDS - 1);
+        assert_eq!(channel.title().as_deref(), Some("Ended"));
+        remove_outdated_show(&channel, 2000 + ENDED_PROGRAMME_GRACE_SECONDS);
+        assert_eq!((channel.title(), channel.end_time()), (None, 0));
+    }
+
+    #[test]
     fn a_channel_is_asked_again_when_its_programme_ends_and_then_backs_off() {
         let mut retries = ProgrammeRetries::default();
-        retries.record("a", 2000, 1000, 10);
+        retries.record("a", 2000, None, 1000, 10);
         assert!(!retries.is_due("a", 2000, 1999));
         assert!(!retries.is_due("a", 2000, 2009));
         assert!(retries.is_due("a", 2000, 2010));
@@ -740,7 +826,7 @@ mod programme_update_tests {
         let mut now = 2010;
         let mut delays = Vec::new();
         for _ in 0..9 {
-            retries.record("a", 2000, now, 0);
+            retries.record("a", 2000, None, now, 0);
             let next = (now..).find(|&at| retries.is_due("a", 2000, at)).unwrap();
             delays.push(next - now);
             now = next;
@@ -748,8 +834,8 @@ mod programme_update_tests {
         assert_eq!(delays, [60, 120, 240, 480, 960, 1920, 3600, 3600, 3600]);
 
         // A new programme ends the backoff.
-        retries.record("a", now + 500, now, 0);
-        retries.record("a", now + 500, now + 500, 0);
+        retries.record("a", now + 500, None, now, 0);
+        retries.record("a", now + 500, None, now + 500, 0);
         assert!(retries.is_due("a", now + 500, now + 560));
     }
 }

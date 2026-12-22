@@ -8,7 +8,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs,
     path::{Path, PathBuf},
-    sync::LazyLock,
+    sync::{LazyLock, Mutex},
     time::Duration,
 };
 
@@ -143,6 +143,10 @@ impl Storage {
         let conn = Connection::open_with_flags(&self.path, OpenFlags::SQLITE_OPEN_READ_WRITE)
             .map_err(|_| StorageError::StorageFailure)?;
         configure(&conn)?;
+        // Hold one read transaction, so that only this first read has to wait
+        // for a writer. Otherwise a lock could look like a wrong schema.
+        conn.execute_batch("BEGIN").map_err(map_sql)?;
+        count_tables(&conn).map_err(map_sql)?;
         let id: i64 = conn
             .query_row("PRAGMA application_id", [], |r| r.get(0))
             .map_err(map_sql)?;
@@ -157,6 +161,7 @@ impl Storage {
         validate_v3_schema_shape(&conn)?;
         validate_v4_schema_shape(&conn)?;
         validate_v5_schema_shape(&conn)?;
+        conn.execute_batch("COMMIT").map_err(map_sql)?;
         Ok(conn)
     }
 
@@ -648,37 +653,160 @@ fn initialization_checkpoint(
     }
 }
 
-/// A write that was interrupted by a crash or power loss leaves a journal.
-/// SQLite completes the rollback only for a connection that may write, so the
-/// read-only probe would otherwise report a healthy database as corrupt.
+/// What identifies a private file and changes with its content, so that a later
+/// step can tell whether it still works on the file that was checked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileState {
+    pub modified_at: i64,
+    pub bytes: u64,
+    file: (u64, u64),
+    times: (i64, i64, i64),
+}
+impl FileState {
+    /// Fails for links, special files and files of other users.
+    pub fn of(path: &Path) -> StorageResult<Self> {
+        require_private_file(path)?;
+        let meta = fs::symlink_metadata(path).map_err(|_| StorageError::PermissionDenied)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            Ok(Self {
+                modified_at: meta.mtime(),
+                bytes: meta.len(),
+                file: (meta.dev(), meta.ino()),
+                times: (meta.mtime_nsec(), meta.ctime(), meta.ctime_nsec()),
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            // Without a file identity no later step may rely on this file.
+            let _ = meta;
+            Err(StorageError::PermissionDenied)
+        }
+    }
+
+    pub fn is_same_file(&self, other: &Self) -> bool {
+        self.file == other.file
+    }
+}
+
+/// The state of a file that may be absent.
+pub(super) fn optional_state(path: &Path) -> StorageResult<Option<FileState>> {
+    match fs::symlink_metadata(path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(_) => Err(StorageError::PermissionDenied),
+        Ok(_) => FileState::of(path).map(Some),
+    }
+}
+
+pub(super) fn sidecar(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn copy_private(from: &Path, to: &Path) -> StorageResult<()> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    fs::File::open(from)
+        .and_then(|mut input| std::io::copy(&mut input, &mut options.open(to)?))
+        .map(drop)
+        .map_err(|_| StorageError::StorageFailure)
+}
+
+fn count_tables(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| r.get(0))
+}
+
+/// Whether a write was cut off by a crash or power loss. SQLite then refuses
+/// every read until a connection that may write has rolled it back.
+fn needs_rollback(path: &Path) -> StorageResult<bool> {
+    if optional_state(&sidecar(path, "-journal"))?.is_none() {
+        return Ok(false);
+    }
+    let probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|_| StorageError::IncompatibleDatabase)?;
+    probe
+        .busy_timeout(Duration::from_secs(5))
+        .map_err(map_sql)?;
+    match count_tables(&probe) {
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if error.extended_code.get() == rusqlite::ffi::SQLITE_READONLY_ROLLBACK =>
+        {
+            Ok(true)
+        }
+        // Another connection is writing. This says nothing about the file.
+        Err(rusqlite::Error::SqliteFailure(error, _))
+            if matches!(
+                error.code,
+                rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked
+            ) =>
+        {
+            Err(StorageError::StorageFailure)
+        }
+        // Readable, or damaged, which the caller reports.
+        _ => Ok(false),
+    }
+}
+
+/// Completes the rollback of an interrupted write. The rollback changes the
+/// file, and before it nothing can be read from it. So a private copy has to
+/// prove first that this is a valid database of this application. All other
+/// files, and their journals, stay exactly as they are.
 fn finish_interrupted_write(path: &Path) -> StorageResult<()> {
-    let mut journal = path.as_os_str().to_os_string();
-    journal.push("-journal");
-    if fs::symlink_metadata(PathBuf::from(journal)).is_err() {
+    // Closing the copied file releases the POSIX locks of this process on it,
+    // so two threads must not do this at the same time.
+    static ROLLBACK: Mutex<()> = Mutex::new(());
+    let _guard = ROLLBACK.lock().map_err(|_| StorageError::StorageFailure)?;
+    if !needs_rollback(path)? {
         return Ok(());
     }
+    let journal = sidecar(path, "-journal");
+    let states = || -> StorageResult<_> { Ok((FileState::of(path)?, FileState::of(&journal)?)) };
+    let before = states()?;
+
+    // Named and cleaned up like the other temporary files of this directory.
+    let copy = Storage::at(path).epg_spool_path();
+    let _cleanup = super::epg_spool::AttemptSpool::new(copy.clone())
+        .map_err(|_| StorageError::StorageFailure)?;
+    copy_private(path, &copy)?;
+    copy_private(&journal, &sidecar(&copy, "-journal"))?;
+    let restored = Connection::open_with_flags(&copy, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|_| StorageError::StorageFailure)?;
+    let _ = count_tables(&restored);
+    validate_database(&restored)?;
+    restored.close().map_err(|_| StorageError::StorageFailure)?;
+
+    if states()? != before {
+        return Err(StorageError::StorageFailure);
+    }
     let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|_| StorageError::IncompatibleDatabase)?;
-    // Any read triggers the rollback. A damaged file is reported by the probe.
-    let _ = conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-        r.get::<_, i64>(0)
-    });
-    Ok(())
+        .map_err(|_| StorageError::StorageFailure)?;
+    count_tables(&conn).map(drop).map_err(map_sql)
 }
 
 /// Whether the application cannot use this database at all, as opposed to a
-/// temporary failure such as a lock, which is returned as an error.
+/// temporary failure such as a lock, which is returned as an error. A database
+/// that is not usable is not changed.
 pub(super) fn is_unusable(path: &Path) -> StorageResult<bool> {
     require_private_file(path)?;
-    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+    match finish_interrupted_write(path) {
+        Ok(()) => {}
+        Err(StorageError::IncompatibleDatabase | StorageError::CorruptDatabase) => return Ok(true),
+        Err(error) => return Err(error),
+    }
+    let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| StorageError::StorageFailure)?;
     // Hold one read transaction, so that no later check can fail on a lock.
-    let first_read = conn.execute_batch("BEGIN").and_then(|()| {
-        conn.query_row("SELECT count(*) FROM sqlite_master", [], |r| {
-            r.get::<_, i64>(0)
-        })
-    });
-    match first_read {
+    match conn
+        .execute_batch("BEGIN")
+        .and_then(|()| count_tables(&conn))
+    {
         Ok(_) => {}
         Err(rusqlite::Error::SqliteFailure(error, _))
             if matches!(
@@ -699,35 +827,41 @@ pub(super) fn is_unusable(path: &Path) -> StorageResult<bool> {
     Ok(validate_snapshot_schema(&conn, SCHEMA_VERSION).is_err())
 }
 
+/// Accepts intact databases of this application and returns their version.
+fn validate_database(conn: &Connection) -> StorageResult<i64> {
+    let id: i64 = conn
+        .query_row("PRAGMA application_id", [], |r| r.get(0))
+        .map_err(|_| StorageError::CorruptDatabase)?;
+    let version: i64 = conn
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(|_| StorageError::CorruptDatabase)?;
+    if id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&version) {
+        return Err(StorageError::IncompatibleDatabase);
+    }
+    validate_v1_schema_shape(conn)?;
+    if version >= 2 {
+        validate_v2_schema_shape(conn)?;
+    }
+    if version >= 3 {
+        validate_v3_schema_shape(conn)?;
+    }
+    if version >= 4 {
+        validate_v4_schema_shape(conn)?;
+    }
+    if version >= 5 {
+        validate_v5_schema_shape(conn)?;
+    }
+    validate_integrity(conn)?;
+    Ok(version)
+}
+
 fn validate_existing(path: &Path) -> StorageResult<()> {
     require_private_file(path)?;
     finish_interrupted_write(path)?;
     // Probe read-only first: foreign, corrupt and version-zero DBs remain untouched.
     let probe = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|_| StorageError::IncompatibleDatabase)?;
-    let id: i64 = probe
-        .query_row("PRAGMA application_id", [], |r| r.get(0))
-        .map_err(|_| StorageError::CorruptDatabase)?;
-    let version: i64 = probe
-        .query_row("PRAGMA user_version", [], |r| r.get(0))
-        .map_err(|_| StorageError::CorruptDatabase)?;
-    if id != APPLICATION_ID || !(1..=SCHEMA_VERSION).contains(&version) {
-        return Err(StorageError::IncompatibleDatabase);
-    }
-    validate_v1_schema_shape(&probe)?;
-    if version >= 2 {
-        validate_v2_schema_shape(&probe)?;
-    }
-    if version >= 3 {
-        validate_v3_schema_shape(&probe)?;
-    }
-    if version >= 4 {
-        validate_v4_schema_shape(&probe)?;
-    }
-    if version >= 5 {
-        validate_v5_schema_shape(&probe)?;
-    }
-    validate_integrity(&probe)?;
+    let version = validate_database(&probe)?;
     drop(probe);
     if version < SCHEMA_VERSION {
         // The original remains at its old version on any failed migration. A durable, independent
@@ -1039,7 +1173,9 @@ fn initialize_new_with(
 }
 
 fn configure(conn: &Connection) -> StorageResult<()> {
-    conn.busy_timeout(Duration::from_millis(5000))
+    // Saving a very large guide can keep other connections waiting for longer
+    // than a few seconds. All callers run on worker threads.
+    conn.busy_timeout(Duration::from_secs(30))
         .map_err(map_sql)?;
     conn.execute_batch("PRAGMA foreign_keys = ON;")
         .map_err(map_sql)?;

@@ -20,14 +20,17 @@ use rusqlite::{
     Connection, OpenFlags,
 };
 
-use super::storage::{self, Storage, StorageError, StorageResult, APPLICATION_ID, SCHEMA_VERSION};
+use super::storage::{
+    self, optional_state, sidecar, FileState, Storage, StorageError, StorageResult, APPLICATION_ID,
+    SCHEMA_VERSION,
+};
 
 const MAX_SNAPSHOT_BYTES: u64 = 8 * 1024 * 1024 * 1024;
 const REQUEST: &str = ".broadcaster-d1-restore-request";
 const CANDIDATE_PREFIX: &str = ".broadcaster-d1-import-";
 const RECOVERY_PREFIX: &str = ".broadcaster-d1-recovery-";
 /// The unchanged bytes of a database that could not be opened any more.
-const DAMAGED_PREFIX: &str = ".broadcaster-d1-damaged-";
+const DAMAGED_PREFIX: &str = "broadcaster-damaged-";
 /// First line of a request that replaces a usable database.
 const REPLACE_USABLE: &str = "D1";
 /// First line of a request that replaces a database that cannot be opened.
@@ -647,8 +650,49 @@ fn marker_name(parent: &Path, value: &str, prefix: &str) -> StorageResult<PathBu
     else {
         return Err(StorageError::IncompatibleDatabase);
     };
-    uuid::Uuid::parse_str(uuid).map_err(|_| StorageError::IncompatibleDatabase)?;
+    if !is_generated_id(uuid) {
+        return Err(StorageError::IncompatibleDatabase);
+    }
     Ok(parent.join(value))
+}
+
+/// Only the exact spelling that Broadcaster writes itself.
+fn is_generated_id(id: &str) -> bool {
+    uuid::Uuid::parse_str(id)
+        .is_ok_and(|uuid| uuid.get_version_num() == 4 && uuid.to_string() == id)
+}
+
+/// A restore that the next start completes.
+struct Request {
+    damaged: bool,
+    candidate: PathBuf,
+    recovery: PathBuf,
+}
+
+/// Fails for a request that Broadcaster did not write, without following links.
+fn read_request(parent: &Path) -> StorageResult<Option<Request>> {
+    let marker = parent.join(REQUEST);
+    let Some(state) = optional_state(&marker)? else {
+        return Ok(None);
+    };
+    if state.bytes > 256 {
+        return Err(StorageError::IncompatibleDatabase);
+    }
+    let text = fs::read_to_string(&marker).map_err(|_| StorageError::IncompatibleDatabase)?;
+    let lines: Vec<&str> = text.lines().collect();
+    let [kind, candidate, recovery] = lines[..] else {
+        return Err(StorageError::IncompatibleDatabase);
+    };
+    let (damaged, prefix) = match kind {
+        REPLACE_USABLE => (false, RECOVERY_PREFIX),
+        REPLACE_DAMAGED => (true, DAMAGED_PREFIX),
+        _ => return Err(StorageError::IncompatibleDatabase),
+    };
+    Ok(Some(Request {
+        damaged,
+        candidate: marker_name(parent, candidate, CANDIDATE_PREFIX)?,
+        recovery: marker_name(parent, recovery, prefix)?,
+    }))
 }
 
 fn checkpoint_old(path: &Path) -> StorageResult<()> {
@@ -683,19 +727,19 @@ fn rollback(recovery: &Path, database: &Path) -> StorageResult<()> {
     sync_dir(parent)
 }
 
-fn sidecar(path: &Path, suffix: &str) -> PathBuf {
-    let mut name = path.as_os_str().to_os_string();
-    name.push(suffix);
-    PathBuf::from(name)
-}
-
+/// Checks everything before the first change and never replaces a file.
 fn move_sidecars(from: &Path, to: &Path) -> StorageResult<()> {
+    let mut present = Vec::new();
     for suffix in SIDECARS {
-        match fs::rename(sidecar(from, suffix), sidecar(to, suffix)) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => return Err(StorageError::StorageFailure),
+        let paths = (sidecar(from, suffix), sidecar(to, suffix));
+        match (optional_state(&paths.0)?, optional_state(&paths.1)?) {
+            (Some(_), None) => present.push(paths),
+            (Some(_), Some(_)) => return Err(StorageError::AlreadyExists),
+            (None, _) => {}
         }
+    }
+    for (from, to) in present {
+        fs::rename(from, to).map_err(|_| StorageError::StorageFailure)?;
     }
     Ok(())
 }
@@ -715,39 +759,42 @@ pub(crate) struct RecoveryCopy {
     pub reason: RecoveryReason,
     pub modified_at: i64,
     pub bytes: u64,
+    /// The database file and its sidecars at the time of listing.
+    files: (FileState, [Option<FileState>; 3]),
 }
 
 fn recovery_reason(name: &str, database: &str) -> Option<RecoveryReason> {
-    let is_id = |id: &str| uuid::Uuid::parse_str(id).is_ok();
     let name = name.strip_suffix(".sqlite3")?;
     if let Some(id) = name.strip_prefix(RECOVERY_PREFIX) {
-        return is_id(id).then_some(RecoveryReason::Restore);
+        return is_generated_id(id).then_some(RecoveryReason::Restore);
     }
     if let Some(id) = name.strip_prefix(DAMAGED_PREFIX) {
-        return is_id(id).then_some(RecoveryReason::Damaged);
+        return is_generated_id(id).then_some(RecoveryReason::Damaged);
     }
     let (version, id) = name
         .strip_prefix('.')?
         .strip_prefix(database)?
         .strip_prefix("-v")?
         .split_once("-recovery-")?;
-    (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()) && is_id(id))
+    (!version.is_empty() && version.bytes().all(|b| b.is_ascii_digit()) && is_generated_id(id))
         .then_some(RecoveryReason::Update)
+}
+
+fn recovery_files(path: &Path) -> StorageResult<(FileState, [Option<FileState>; 3])> {
+    let [journal, wal, shm] = SIDECARS.map(|suffix| optional_state(&sidecar(path, suffix)));
+    Ok((FileState::of(path)?, [journal?, wal?, shm?]))
 }
 
 /// Newest first. A copy that a prepared restore still needs is left out.
 pub(crate) fn recovery_copies(storage: &Storage) -> StorageResult<Vec<RecoveryCopy>> {
     let database = storage.database_path();
+    storage::ensure_private_parent(database)?;
     let parent = database.parent().ok_or(StorageError::InvalidInput)?;
     let database = database
         .file_name()
         .and_then(|name| name.to_str())
         .ok_or(StorageError::InvalidInput)?;
-    let pending = match fs::read_to_string(parent.join(REQUEST)) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(_) => return Err(StorageError::PermissionDenied),
-    };
+    let pending = read_request(parent)?;
     let mut copies = Vec::new();
     for entry in fs::read_dir(parent).map_err(|_| StorageError::PermissionDenied)? {
         let entry = entry.map_err(|_| StorageError::StorageFailure)?;
@@ -757,29 +804,24 @@ pub(crate) fn recovery_copies(storage: &Storage) -> StorageResult<Vec<RecoveryCo
         let Some(reason) = recovery_reason(&name, database) else {
             continue;
         };
-        // Does not follow symbolic links.
-        let Ok(metadata) = entry.metadata() else {
-            continue;
-        };
-        if !metadata.is_file() || pending.lines().any(|line| line == name) {
+        let path = parent.join(&name);
+        if pending
+            .as_ref()
+            .is_some_and(|request| request.recovery == path)
+        {
             continue;
         }
-        let path = parent.join(&name);
-        let sidecars: u64 = SIDECARS
-            .iter()
-            .filter_map(|suffix| fs::symlink_metadata(sidecar(&path, suffix)).ok())
-            .map(|metadata| metadata.len())
-            .sum();
+        // Links and files that Broadcaster did not create are left out.
+        let Ok(files) = recovery_files(&path) else {
+            continue;
+        };
+        let sidecars: u64 = files.1.iter().flatten().map(|state| state.bytes).sum();
         copies.push(RecoveryCopy {
             name,
             reason,
-            modified_at: metadata
-                .modified()
-                .ok()
-                .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-                .and_then(|age| i64::try_from(age.as_secs()).ok())
-                .unwrap_or(0),
-            bytes: metadata.len().saturating_add(sidecars),
+            modified_at: files.0.modified_at,
+            bytes: files.0.bytes.saturating_add(sidecars),
+            files,
         });
     }
     copies.sort_by(|a, b| {
@@ -790,14 +832,16 @@ pub(crate) fn recovery_copies(storage: &Storage) -> StorageResult<Vec<RecoveryCo
     Ok(copies)
 }
 
-/// Deletes one copy that the user selected and confirmed.
+/// Deletes one copy that the user selected and confirmed. If one of its files
+/// was changed or replaced since the list was shown, nothing is deleted.
 pub(crate) fn delete_recovery_copy(storage: &Storage, copy: &RecoveryCopy) -> StorageResult<()> {
-    // The files may have changed since the list was shown.
-    if !recovery_copies(storage)?
+    match recovery_copies(storage)?
         .iter()
-        .any(|current| current.name == copy.name)
+        .find(|current| current.name == copy.name)
     {
-        return Err(StorageError::NotFound);
+        None => return Err(StorageError::NotFound),
+        Some(current) if current != copy => return Err(StorageError::SnapshotMismatch),
+        Some(_) => {}
     }
     let parent = storage
         .database_path()
@@ -816,15 +860,9 @@ pub(crate) fn delete_recovery_copy(storage: &Storage, copy: &RecoveryCopy) -> St
     sync_dir(parent)
 }
 
-fn loads(database: &Path) -> bool {
-    Storage::at(database)
-        .connect()
-        .and_then(|connection| storage::validate_snapshot_schema(&connection, SCHEMA_VERSION))
-        .is_ok()
-}
-
 /// Replace a database that cannot be opened. Every step can be repeated after an
 /// interruption, and the original files are only ever renamed, never written.
+/// An unexpected file fails before the first change and keeps the request.
 fn replace_damaged(
     database: &Path,
     candidate: &Path,
@@ -832,11 +870,29 @@ fn replace_damaged(
     mut sync: impl FnMut(&Path) -> StorageResult<()>,
 ) -> StorageResult<()> {
     let parent = database.parent().ok_or(StorageError::InvalidInput)?;
-    let exists = |path: &Path| fs::symlink_metadata(path).is_ok();
-    if exists(candidate) && verify_snapshot(candidate, false).is_ok() {
-        if !exists(kept) && exists(database) {
-            fs::hard_link(database, kept).map_err(|_| StorageError::StorageFailure)?;
-            sync(parent)?;
+    // Also checks the sidecars. The user may have removed the damaged file.
+    let current = match optional_state(database)? {
+        Some(_) => Some(recovery_files(database)?.0),
+        None => None,
+    };
+    let original = optional_state(kept)?;
+    if optional_state(candidate)?.is_some() && verify_snapshot(candidate, false).is_ok() {
+        match (&original, &current) {
+            // Until the candidate is in place, both names are the same file.
+            (Some(original), Some(current)) if !original.is_same_file(current) => {
+                return Err(StorageError::SnapshotMismatch)
+            }
+            (Some(_), _) | (None, None) => {}
+            (None, Some(_)) => {
+                // Check the sidecars before anything is linked.
+                for suffix in SIDECARS {
+                    if optional_state(&sidecar(kept, suffix))?.is_some() {
+                        return Err(StorageError::AlreadyExists);
+                    }
+                }
+                fs::hard_link(database, kept).map_err(|_| StorageError::StorageFailure)?;
+                sync(parent)?;
+            }
         }
         // SQLite would apply a leftover journal to the restored database.
         move_sidecars(database, kept)?;
@@ -844,14 +900,29 @@ fn replace_damaged(
         fs::rename(candidate, database).map_err(|_| StorageError::StorageFailure)?;
         sync(parent)?;
     }
-    if !loads(database) && exists(kept) {
-        // Nothing usable was restored. Return to the original files.
-        rollback(kept, database)?;
-        move_sidecars(kept, database)?;
-        fs::remove_file(kept).map_err(|_| StorageError::StorageFailure)?;
-        sync(parent)?;
+    let Some(original) = optional_state(kept)? else {
+        return Ok(());
+    };
+    let current = optional_state(database)?;
+    let replaced = current.is_none_or(|current| !original.is_same_file(&current));
+    // A temporary failure is an error here, and the next start tries again.
+    if replaced && current.is_some() && !storage::is_unusable(database)? {
+        return Ok(());
     }
-    Ok(())
+    // Nothing usable was restored. Return to the original files.
+    if replaced {
+        // These belong to the file that is about to be replaced.
+        for suffix in SIDECARS {
+            let path = sidecar(database, suffix);
+            if optional_state(&path)?.is_some() {
+                fs::remove_file(path).map_err(|_| StorageError::StorageFailure)?;
+            }
+        }
+        rollback(kept, database)?;
+    }
+    move_sidecars(kept, database)?;
+    fs::remove_file(kept).map_err(|_| StorageError::StorageFailure)?;
+    sync(parent)
 }
 
 fn apply_pending(database: &Path) -> StorageResult<()> {
@@ -867,39 +938,18 @@ fn apply_pending_with_sync(
     let parent = database.parent().ok_or(StorageError::InvalidInput)?;
     storage::ensure_private_parent(database)?;
     let marker = parent.join(REQUEST);
-    match fs::symlink_metadata(&marker) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(StorageError::PermissionDenied),
-        Ok(_) => storage::require_private_file(&marker)?,
+    if optional_state(&marker)?.is_none() {
+        return Ok(());
     }
     RESTORE_PROCESSED.store(true, Ordering::SeqCst);
-    let text = fs::read_to_string(&marker).map_err(|_| StorageError::IncompatibleDatabase)?;
-    if text.len() > 256 {
+    let Some(Request {
+        damaged,
+        candidate,
+        recovery,
+    }) = read_request(parent)?
+    else {
         return Err(StorageError::IncompatibleDatabase);
-    }
-    let mut lines = text.lines();
-    let damaged = match lines.next() {
-        Some(REPLACE_USABLE) => false,
-        Some(REPLACE_DAMAGED) => true,
-        _ => return Err(StorageError::IncompatibleDatabase),
     };
-    let candidate = marker_name(
-        parent,
-        lines.next().ok_or(StorageError::IncompatibleDatabase)?,
-        CANDIDATE_PREFIX,
-    )?;
-    let recovery = marker_name(
-        parent,
-        lines.next().ok_or(StorageError::IncompatibleDatabase)?,
-        if damaged {
-            DAMAGED_PREFIX
-        } else {
-            RECOVERY_PREFIX
-        },
-    )?;
-    if lines.next().is_some() {
-        return Err(StorageError::IncompatibleDatabase);
-    }
     if damaged {
         replace_damaged(database, &candidate, &recovery, &mut sync)?;
         fs::remove_file(&marker).map_err(|_| StorageError::StorageFailure)?;
@@ -1243,7 +1293,7 @@ mod tests {
         storage.initialize().unwrap();
         let id = || uuid::Uuid::new_v4();
         let write =
-            |name: &str, bytes: usize| fs::write(sandbox.0.join(name), vec![0; bytes]).unwrap();
+            |name: &str, bytes: usize| write_private(&sandbox.0.join(name), &vec![0; bytes]);
         let restored = format!("{RECOVERY_PREFIX}{}.sqlite3", id());
         let damaged = format!("{DAMAGED_PREFIX}{}.sqlite3", id());
         let updated = format!(".live.sqlite3-v1-recovery-{}.sqlite3", id());
@@ -1252,20 +1302,23 @@ mod tests {
             write(name, 100);
         }
         write(&format!("{damaged}-wal"), 50);
-        fs::write(
-            sandbox.0.join(REQUEST),
+        write_private(
+            &sandbox.0.join(REQUEST),
             format!(
                 "{REPLACE_USABLE}\n{CANDIDATE_PREFIX}{}.sqlite3\n{needed}\n",
                 id()
-            ),
-        )
-        .unwrap();
+            )
+            .as_bytes(),
+        );
         // None of these is a finished copy of this database.
         let unrelated = [
             format!("{RECOVERY_PREFIX}stage-{}.sqlite3", id()),
             format!("{CANDIDATE_PREFIX}{}.sqlite3", id()),
             format!(".other.sqlite3-v1-recovery-{}.sqlite3", id()),
             format!("{RECOVERY_PREFIX}notes.sqlite3"),
+            // Broadcaster writes neither this spelling nor this kind of ID.
+            format!("{RECOVERY_PREFIX}{}.sqlite3", id().simple()),
+            format!("{RECOVERY_PREFIX}{}.sqlite3", uuid::Uuid::nil()),
             "personal.sqlite3".to_owned(),
         ];
         for name in &unrelated {
@@ -1310,6 +1363,96 @@ mod tests {
             assert!(sandbox.0.join(name).exists(), "{name}");
         }
         storage.connect().unwrap();
+    }
+
+    fn write_private(path: &Path, bytes: &[u8]) {
+        let _ = fs::remove_file(path);
+        create_private(path).unwrap().write_all(bytes).unwrap();
+    }
+
+    /// Name and content of every file.
+    fn files(sandbox: &Sandbox) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+        fs::read_dir(&sandbox.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| (path.clone(), fs::read(path).unwrap_or_default()))
+            .collect()
+    }
+
+    #[test]
+    fn a_recovery_copy_that_changed_after_it_was_listed_is_not_deleted() {
+        let sandbox = Sandbox::new();
+        let storage = sandbox.storage();
+        storage.initialize().unwrap();
+        let path = random_file(&sandbox.0, RECOVERY_PREFIX);
+        let wal = sidecar(&path, "-wal");
+        let other = sandbox.0.join("other");
+        let changes: [&dyn Fn(); 5] = [
+            // another file with the same name, size and date
+            &|| {
+                let modified = fs::metadata(&path).unwrap().modified().unwrap();
+                write_private(&other, &[1; 100]);
+                File::options()
+                    .write(true)
+                    .open(&other)
+                    .unwrap()
+                    .set_modified(modified)
+                    .unwrap();
+                fs::rename(&other, &path).unwrap();
+            },
+            &|| {
+                write_private(&other, &[0; 50]);
+                fs::rename(&other, &wal).unwrap();
+            },
+            &|| fs::remove_file(&wal).unwrap(),
+            &|| write_private(&sidecar(&path, "-journal"), b"new"),
+            &|| fs::write(&path, [2; 100]).unwrap(),
+        ];
+        for change in changes {
+            write_private(&path, &[0; 100]);
+            write_private(&wal, &[0; 50]);
+            let _ = fs::remove_file(sidecar(&path, "-journal"));
+            let listed = recovery_copies(&storage).unwrap().remove(0);
+            change();
+            let before = files(&sandbox);
+            assert_eq!(
+                delete_recovery_copy(&storage, &listed),
+                Err(StorageError::SnapshotMismatch)
+            );
+            assert_eq!(files(&sandbox), before);
+        }
+        // The refreshed list works again.
+        let listed = recovery_copies(&storage).unwrap().remove(0);
+        delete_recovery_copy(&storage, &listed).unwrap();
+        assert!(!path.exists() && !wal.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_and_unknown_restore_requests_never_lead_to_a_deletion() {
+        let sandbox = Sandbox::new();
+        let storage = sandbox.storage();
+        storage.initialize().unwrap();
+        let personal = sandbox.0.join("personal");
+        write_private(&personal, b"personal");
+        let path = random_file(&sandbox.0, RECOVERY_PREFIX);
+        write_private(&path, &[0; 100]);
+        let listed = recovery_copies(&storage).unwrap().remove(0);
+        std::os::unix::fs::symlink(&personal, sidecar(&path, "-wal")).unwrap();
+        assert!(recovery_copies(&storage).unwrap().is_empty());
+        assert!(delete_recovery_copy(&storage, &listed).is_err());
+        fs::remove_file(sidecar(&path, "-wal")).unwrap();
+
+        let marker = sandbox.0.join(REQUEST);
+        std::os::unix::fs::symlink(&personal, &marker).unwrap();
+        assert!(recovery_copies(&storage).is_err());
+        fs::remove_file(&marker).unwrap();
+        for text in ["D1\n", "unknown\na\nb\n", &"D1\n".repeat(200)] {
+            write_private(&marker, text.as_bytes());
+            assert!(recovery_copies(&storage).is_err());
+            assert!(delete_recovery_copy(&storage, &listed).is_err());
+        }
+        assert!(path.exists() && personal.exists());
     }
 
     fn file_with_prefix(directory: &Path, prefix: &str) -> Option<PathBuf> {
@@ -1367,7 +1510,7 @@ mod tests {
             assert_eq!(fs::read(storage.database_path()).unwrap(), original);
             // A leftover journal belongs to the damaged file only.
             let journal = sidecar(storage.database_path(), "-journal");
-            fs::write(&journal, b"leftover").unwrap();
+            write_private(&journal, b"leftover");
 
             apply_pending(storage.database_path()).unwrap();
             storage.initialize().unwrap();
@@ -1424,6 +1567,95 @@ mod tests {
     }
 
     #[test]
+    fn an_unexpected_file_stops_the_replacement_without_any_change() {
+        type Change = fn(&Path, &Path);
+        let changes: [Change; 4] = [
+            // another file already has the name of the kept database
+            |_, kept| write_private(kept, b"unrelated"),
+            |_, kept| write_private(&sidecar(kept, "-wal"), b"unrelated"),
+            #[cfg(unix)]
+            |database, _| {
+                std::os::unix::fs::symlink("/dev/null", sidecar(database, "-journal")).unwrap();
+            },
+            #[cfg(unix)]
+            |database, _| {
+                let moved = database.with_extension("moved");
+                fs::rename(database, &moved).unwrap();
+                std::os::unix::fs::symlink(moved, database).unwrap();
+            },
+        ];
+        for change in changes {
+            let sandbox = Sandbox::new();
+            let storage = sandbox.storage();
+            let (_, backup) = damaged(&sandbox, |bytes| bytes[..100].fill(0x55));
+            confirm_import(&storage, prepare_import(&storage, &backup).unwrap()).unwrap();
+            let request = read_request(&sandbox.0).unwrap().unwrap();
+            change(storage.database_path(), &request.recovery);
+            let before = files(&sandbox);
+            assert!(apply_pending(storage.database_path()).is_err());
+            assert_eq!(files(&sandbox), before);
+        }
+    }
+
+    #[test]
+    fn a_failed_replacement_returns_the_original_database_with_its_journal() {
+        // The backup disappears before the start, and then after each step.
+        for step in 0..=2 {
+            let sandbox = Sandbox::new();
+            let storage = sandbox.storage();
+            let (original, backup) = damaged(&sandbox, |bytes| bytes[..100].fill(0x55));
+            confirm_import(&storage, prepare_import(&storage, &backup).unwrap()).unwrap();
+            let request = read_request(&sandbox.0).unwrap().unwrap();
+            let journal = sidecar(storage.database_path(), "-journal");
+            write_private(&journal, b"original");
+            if step > 0 {
+                let mut calls = 0;
+                let _ = apply_pending_with_sync(storage.database_path(), |_| {
+                    calls += 1;
+                    if calls == step {
+                        Err(StorageError::StorageFailure)
+                    } else {
+                        Ok(())
+                    }
+                });
+            }
+            fs::remove_file(&request.candidate).unwrap();
+            apply_pending(storage.database_path()).unwrap();
+            assert_eq!(fs::read(storage.database_path()).unwrap(), original);
+            assert_eq!(fs::read(&journal).unwrap(), b"original");
+            assert!(!request.recovery.exists() && !sandbox.0.join(REQUEST).exists());
+        }
+
+        // The restored file itself turns out to be unusable.
+        let sandbox = Sandbox::new();
+        let storage = sandbox.storage();
+        let (original, backup) = damaged(&sandbox, |bytes| bytes[..100].fill(0x55));
+        confirm_import(&storage, prepare_import(&storage, &backup).unwrap()).unwrap();
+        let request = read_request(&sandbox.0).unwrap().unwrap();
+        fs::rename(storage.database_path(), &request.recovery).unwrap();
+        fs::remove_file(&request.candidate).unwrap();
+        write_private(storage.database_path(), &[0x55; 5000]);
+        write_private(&sidecar(storage.database_path(), "-wal"), b"foreign");
+        apply_pending(storage.database_path()).unwrap();
+        assert_eq!(fs::read(storage.database_path()).unwrap(), original);
+        assert!(!sidecar(storage.database_path(), "-wal").exists());
+    }
+
+    #[test]
+    fn a_database_that_works_again_is_still_kept() {
+        let sandbox = Sandbox::new();
+        let storage = sandbox.storage();
+        let (_, backup) = damaged(&sandbox, |bytes| bytes[..100].fill(0x55));
+        confirm_import(&storage, prepare_import(&storage, &backup).unwrap()).unwrap();
+        let repaired = fs::read(&backup).unwrap();
+        fs::write(storage.database_path(), &repaired).unwrap();
+        apply_pending(storage.database_path()).unwrap();
+        let kept = file_with_prefix(&sandbox.0, DAMAGED_PREFIX).unwrap();
+        assert_eq!(fs::read(kept).unwrap(), repaired);
+        assert_eq!(source_name(&storage), "from backup");
+    }
+
+    #[test]
     fn a_locked_database_is_not_treated_as_damaged() {
         let sandbox = Sandbox::new();
         let storage = sandbox.storage();
@@ -1437,14 +1669,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_interrupted_write_is_rolled_back_at_the_next_start() {
-        let sandbox = Sandbox::new();
+    /// The files as they are on disk in the middle of a transaction.
+    fn interrupted_write(sandbox: &Sandbox, preparation: &str) -> Storage {
         let storage = sandbox.storage();
         storage.initialize().unwrap();
         seed(&storage, "before");
-        // Copy the files as they are on disk in the middle of a transaction.
         let writer = storage.connect().unwrap();
+        writer.execute_batch(preparation).unwrap();
         writer
             .execute_batch(
                 "PRAGMA cache_size=1; PRAGMA cache_spill=ON; BEGIN IMMEDIATE;
@@ -1462,6 +1693,14 @@ mod tests {
             )
             .unwrap();
         }
+        drop(writer);
+        crashed
+    }
+
+    #[test]
+    fn an_interrupted_write_is_rolled_back_at_the_next_start() {
+        let sandbox = Sandbox::new();
+        let crashed = interrupted_write(&sandbox, "");
         crashed.initialize().unwrap();
         assert_eq!(source_name(&crashed), "before");
         let rows: i64 = crashed
@@ -1470,6 +1709,60 @@ mod tests {
             .query_row("SELECT count(*) FROM epg_channels", [], |row| row.get(0))
             .unwrap();
         assert_eq!(rows, 0);
+        assert!(!sidecar(crashed.database_path(), "-journal").exists());
+        let left: Vec<_> = files(&sandbox)
+            .into_keys()
+            .filter(|path| path.to_string_lossy().contains(".epg-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+    }
+
+    #[test]
+    fn an_interrupted_write_of_another_database_is_left_untouched() {
+        for preparation in [
+            "PRAGMA application_id=1234",
+            "PRAGMA user_version=99",
+            "DROP TABLE iptv_view_preferences",
+        ] {
+            let sandbox = Sandbox::new();
+            let crashed = interrupted_write(&sandbox, preparation);
+            let before = files(&sandbox);
+            assert!(crashed.initialize().is_err());
+            assert_eq!(storage::is_unusable(crashed.database_path()), Ok(true));
+            assert_eq!(files(&sandbox), before, "{preparation}");
+        }
+    }
+
+    #[test]
+    fn an_unsafe_journal_or_an_active_writer_changes_nothing() {
+        let sandbox = Sandbox::new();
+        let crashed = interrupted_write(&sandbox, "");
+        let journal = sidecar(crashed.database_path(), "-journal");
+        #[cfg(unix)]
+        {
+            let moved = sandbox.0.join("moved");
+            fs::rename(&journal, &moved).unwrap();
+            std::os::unix::fs::symlink(&moved, &journal).unwrap();
+            let before = files(&sandbox);
+            assert!(crashed.initialize().is_err());
+            assert!(storage::is_unusable(crashed.database_path()).is_err());
+            assert_eq!(files(&sandbox), before);
+            fs::remove_file(&journal).unwrap();
+            fs::rename(&moved, &journal).unwrap();
+        }
+
+        let sandbox = Sandbox::new();
+        let storage = sandbox.storage();
+        storage.initialize().unwrap();
+        seed(&storage, "before");
+        let writer = storage.connect().unwrap();
+        writer
+            .execute_batch("BEGIN IMMEDIATE; UPDATE iptv_sources SET name='current';")
+            .unwrap();
+        assert!(sidecar(storage.database_path(), "-journal").exists());
+        storage.initialize().unwrap();
+        writer.execute_batch("COMMIT").unwrap();
+        assert_eq!(source_name(&storage), "current");
     }
 
     #[test]

@@ -164,6 +164,9 @@ fn decode_legacy(bytes: &[u8], diagnostics: &mut Diagnostics) -> Option<String> 
         '€', '\0', '‚', 'ƒ', '„', '…', '†', '‡', 'ˆ', '‰', 'Š', '‹', 'Œ', '\0', 'Ž', '\0', '\0',
         '‘', '’', '“', '”', '•', '–', '—', '˜', '™', 'š', '›', 'œ', '\0', 'ž', 'Ÿ',
     ];
+    if bytes.starts_with(&[0xff, 0xfe]) || bytes.starts_with(&[0xfe, 0xff]) {
+        return None;
+    }
     if bytes
         .iter()
         .any(|b| (*b < b' ' && !matches!(b, b'\t' | b'\n' | b'\r')) || *b == 0x7f)
@@ -171,7 +174,8 @@ fn decode_legacy(bytes: &[u8], diagnostics: &mut Diagnostics) -> Option<String> 
         return None;
     }
     let mut text = String::with_capacity(bytes.len() + bytes.len() / 8);
-    for line in bytes.split_inclusive(|b| *b == b'\n') {
+    // The same line ends as in `parse_playlist`.
+    for line in bytes.split_inclusive(|b| matches!(b, b'\n' | b'\r')) {
         if let Ok(line) = std::str::from_utf8(line) {
             text.push_str(line);
             continue;
@@ -194,7 +198,7 @@ fn decode_legacy(bytes: &[u8], diagnostics: &mut Diagnostics) -> Option<String> 
 /// Kodi and similar players accept request headers behind the address, for
 /// example `https://host/live|User-Agent=Name&Referer=https%3A%2F%2Fhost%2F`.
 /// Returns the address alone and the two supported headers. A `|` that does not
-/// introduce a known header belongs to the address.
+/// introduce such options belongs to the address.
 fn split_link_headers(raw: &str) -> (&str, Option<String>, Option<String>) {
     const KNOWN: &[&str] = &[
         "user-agent",
@@ -215,9 +219,24 @@ fn split_link_headers(raw: &str) -> (&str, Option<String>, Option<String>) {
     let Some((address, options)) = raw.split_once('|') else {
         return (raw, None, None);
     };
-    let known = |key: &str| KNOWN.iter().any(|name| key.eq_ignore_ascii_case(name));
-    let first = options.split_once('=').map(|(key, _)| key.trim());
-    if !first.is_some_and(known) {
+    let key = |option: &str| option.split_once('=').map(|(key, _)| key.trim().to_owned());
+    let is_one_of = |names: &[&str], key: &str| names.iter().any(|n| key.eq_ignore_ascii_case(n));
+    let keys: Vec<Option<String>> = options.split('&').map(key).collect();
+    // Either the list starts with a well-known option, or it consists only of
+    // options and one of them is a header that is used below.
+    let starts_known = keys[0].as_deref().is_some_and(|key| is_one_of(KNOWN, key));
+    let is_name = |key: &str| {
+        !key.is_empty()
+            && key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    };
+    let is_option_list = keys.iter().all(|key| key.as_deref().is_some_and(is_name))
+        && keys
+            .iter()
+            .flatten()
+            .any(|key| is_one_of(&["user-agent", "referer", "referrer"], key));
+    if !starts_known && !is_option_list {
         return (raw, None, None);
     }
     let (mut user_agent, mut referer) = (None, None);
@@ -238,9 +257,18 @@ fn split_link_headers(raw: &str) -> (&str, Option<String>, Option<String>) {
     (address.trim_end(), user_agent, referer)
 }
 
-/// The part of a stored or imported entry that identifies the stream.
-pub(super) fn link_address(raw: &str) -> &str {
-    split_link_headers(raw).0
+/// A stored address without the headers behind it, and these headers in the form
+/// that a new import would store.
+pub(super) fn stored_link(raw: &str) -> (&str, Option<String>, Option<String>) {
+    let mut unused = Diagnostics::default();
+    let (address, user_agent, referer) = split_link_headers(raw);
+    (
+        address,
+        user_agent.and_then(|value| bounded_text(&value, 1024, &mut unused)),
+        referer
+            .and_then(|value| bounded_text(&value, MAX_URL_BYTES, &mut unused))
+            .and_then(|value| media_url(&value, None)),
+    )
 }
 
 /// `base_origin=None` means a local M3U file: only absolute HTTP(S) media

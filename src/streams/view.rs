@@ -236,11 +236,17 @@ impl LogoState {
         true
     }
 
+    /// Rows that were recycled no longer need their logo. Without this, scrolling
+    /// during slow downloads would let the queue grow with every page.
+    fn forget_unbound(&mut self, is_bound: impl Fn(&str) -> bool) {
+        self.waiting.retain(|url| is_bound(url));
+    }
+
     /// The next logo to load after another one has finished. `bound` holds the
     /// logos of the current rows and whether their row is on the screen. Every
     /// logo leaves the queue once, so completed downloads cannot cascade.
     fn next_waiting(&mut self, bound: &HashMap<String, bool>) -> Option<String> {
-        self.waiting.retain(|url| bound.contains_key(url));
+        self.forget_unbound(|url| bound.contains_key(url));
         while !self.waiting.is_empty() && self.pending.len() < Self::MAX_PENDING {
             let index = self
                 .waiting
@@ -307,6 +313,22 @@ mod logo_queue_tests {
         let expected: Vec<_> = (80..90).chain(16..80).chain(90..100).map(url).collect();
         assert_eq!(order, expected);
         assert!(state.waiting.is_empty() && state.pending.is_empty());
+    }
+
+    #[test]
+    fn logos_of_recycled_rows_leave_the_queue_while_downloads_hang() {
+        let url = |i: usize| format!("https://example.invalid/{i}.png");
+        let mut state = LogoState::default();
+        for first in (0..10_000).step_by(20) {
+            for logo in (first..first + 20).map(url) {
+                state.admit(&logo);
+            }
+            let page: HashSet<_> = (first..first + 20).map(url).collect();
+            state.forget_unbound(|logo| page.contains(logo));
+            assert!(state.waiting.len() <= 20);
+        }
+        assert_eq!(state.pending.len(), LogoState::MAX_PENDING);
+        assert_eq!(state.waiting.back(), Some(&url(9_999)));
     }
 }
 
@@ -2077,8 +2099,22 @@ impl TvStreamsView {
         if !super::logo::allowed_url(&url) {
             return;
         }
-        if self.imp().logos.borrow_mut().admit(&url) {
+        let mut logos = self.imp().logos.borrow_mut();
+        if logos.admit(&url) {
+            drop(logos);
             self.load_logo(url);
+            return;
+        }
+        // Every row waits for at most one logo.
+        let bindings = self.imp().bindings.borrow();
+        if logos.waiting.len() > bindings.len() {
+            let bound: HashSet<String> = bindings
+                .values()
+                .filter_map(|binding| binding.connection.as_ref())
+                .filter_map(|(slot, _)| slot.channel()?.logo_url)
+                .chain([url])
+                .collect();
+            logos.forget_unbound(|url| bound.contains(url));
         }
     }
 

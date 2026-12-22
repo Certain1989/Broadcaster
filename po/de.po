@@ -1861,6 +1861,10 @@ msgid "Recovery copy deleted"
 msgstr "Wiederherstellungskopie gelöscht"
 
 #: src/streams/management.rs
+msgid "The recovery copy has changed and was not deleted"
+msgstr "Die Wiederherstellungskopie hat sich geändert und wurde nicht gelöscht"
+
+#: src/streams/management.rs
 msgid "Choose Backup Folder"
 msgstr "Sicherungsordner auswählen"
 
@@ -2615,6 +2619,10 @@ msgstr "Das Lesen der Programmführer kann nicht abgeschlossen werden"
 #: src/streams/management.rs
 msgid "Invalid system clock"
 msgstr "Ungültige Systemuhr"
+
+#: src/streams/management.rs
+msgid "Guide selection changed; close and reopen to review before applying"
+msgstr "Die Auswahl des Programmführers hat sich geändert. Schließen Sie den Dialog und öffnen Sie ihn erneut, um sie vor dem Anwenden zu prüfen."
 
 #: src/streams/management.rs
 msgid "Programme guide selection changed or unavailable"

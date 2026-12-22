@@ -8,18 +8,49 @@
 //! short transaction, which writes only the entries that differ. A failure at
 //! any point keeps the previous guide.
 use super::{
-    ingest::{import_xmltv_guarded, storage_error, ImportChecks},
+    ingest::{database_and_wal_bytes, import_xmltv_guarded, storage_error, ImportChecks},
     limits,
     model::{EpgError, LimitKind},
     xmltv::StreamedRows,
 };
 use crate::streams::storage::{MIGRATION_001, MIGRATION_002};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
-use std::{fs, io::BufRead, path::Path, sync::atomic::Ordering};
+use std::{fs, io::BufRead, path::Path, sync::atomic::Ordering, time::Instant};
 
 /// SQLite locks out readers as soon as changed pages no longer fit in its
 /// cache. This is an upper bound: the cache only grows with the changes.
 const PUBLISH_CACHE_KIB: i64 = 256 * 1024;
+
+/// The limits of the whole import. They also apply while the application
+/// database is changed, not only while the guide is read.
+struct Budget {
+    deadline: Instant,
+    database_bytes: u64,
+}
+impl Budget {
+    fn starting_now() -> Self {
+        Self {
+            deadline: Instant::now() + limits::IMPORT_DEADLINE,
+            database_bytes: limits::DATABASE_AND_WAL_BYTES,
+        }
+    }
+
+    fn check(&self, database: &str, checks: &ImportChecks<'_>) -> Result<(), EpgError> {
+        if checks.cancelled.load(Ordering::Acquire) {
+            return Err(EpgError::Cancelled);
+        }
+        if Instant::now() >= self.deadline {
+            return Err(EpgError::Capacity(LimitKind::Duration));
+        }
+        if database_and_wal_bytes(database) > self.database_bytes {
+            return Err(EpgError::Capacity(LimitKind::Database));
+        }
+        if checks.headroom.is_some_and(|guard| !guard.active()) {
+            return Err(EpgError::DiskFull);
+        }
+        Ok(())
+    }
+}
 
 /// `prepared` must name a new file in the private database directory. The caller
 /// removes it, also after a crash.
@@ -37,6 +68,7 @@ pub(super) fn import_xmltv_staged<R: BufRead>(
     gzip: bool,
     checks: ImportChecks<'_>,
 ) -> Result<StreamedRows, EpgError> {
+    let budget = Budget::starting_now();
     let last_success = authorize(conn, source_id, retrieved_utc, expected_revision)?;
     let mut stage = create_stage(prepared, source_id, expected_revision, last_success)?;
     let rows = import_xmltv_guarded(
@@ -59,6 +91,7 @@ pub(super) fn import_xmltv_staged<R: BufRead>(
         retrieved_utc,
         expected_revision,
         &checks,
+        &budget,
     )?;
     Ok(rows)
 }
@@ -135,6 +168,7 @@ fn publish(
     retrieved_utc: i64,
     expected_revision: i64,
     checks: &ImportChecks<'_>,
+    budget: &Budget,
 ) -> Result<(), EpgError> {
     let path = prepared.to_str().ok_or(EpgError::Storage)?;
     let previous_cache: i64 = conn
@@ -142,7 +176,14 @@ fn publish(
         .map_err(storage_error)?;
     conn.execute("ATTACH DATABASE ?1 AS stage", [path])
         .map_err(storage_error)?;
-    let result = publish_attached(conn, source_id, retrieved_utc, expected_revision, checks);
+    let result = publish_attached(
+        conn,
+        source_id,
+        retrieved_utc,
+        expected_revision,
+        checks,
+        budget,
+    );
     // The change is already committed or rolled back. Neither statement can
     // turn a saved guide into a failure.
     let _ = conn.execute_batch(&format!(
@@ -157,15 +198,17 @@ fn publish_attached(
     retrieved_utc: i64,
     expected_revision: i64,
     checks: &ImportChecks<'_>,
+    budget: &Budget,
 ) -> Result<(), EpgError> {
-    let not_cancelled = || {
-        if checks.cancelled.load(Ordering::Acquire) {
-            Err(EpgError::Cancelled)
-        } else {
-            Ok(())
-        }
-    };
-    not_cancelled()?;
+    let database: String = conn
+        .query_row(
+            "SELECT file FROM pragma_database_list WHERE name='main'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(storage_error)?;
+    let within_budget = || budget.check(&database, checks);
+    within_budget()?;
     conn.execute_batch(&format!(
         "PRAGMA stage.synchronous=OFF; PRAGMA main.cache_size=-{PUBLISH_CACHE_KIB};
          CREATE TABLE stage.removed (id INTEGER PRIMARY KEY);
@@ -195,12 +238,13 @@ fn publish_attached(
         [source_id],
     )
     .map_err(storage_error)?;
-    not_cancelled()?;
+    within_budget()?;
 
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(storage_error)?;
     authorize(&tx, source_id, retrieved_utc, expected_revision)?;
+    // Inserting in the order of the indexes halves the time under the lock.
     for statement in [
         "DELETE FROM main.epg_programmes
          WHERE source_id=?1 AND rowid IN (SELECT id FROM stage.removed)",
@@ -214,10 +258,11 @@ fn publish_attached(
          (source_id,channel_id,start_utc,stop_utc,title,subtitle,description)
          SELECT source_id,channel_id,start_utc,stop_utc,title,subtitle,description
          FROM stage.epg_programmes
-         WHERE source_id=?1 AND rowid IN (SELECT id FROM stage.added)",
+         WHERE source_id=?1 AND rowid IN (SELECT id FROM stage.added)
+         ORDER BY source_id,channel_id,start_utc,stop_utc,title",
     ] {
         tx.execute(statement, [source_id]).map_err(storage_error)?;
-        not_cancelled()?;
+        within_budget()?;
     }
     tx.execute(
         "UPDATE main.epg_sources SET last_success_at=?1,last_attempt_at=?1,
@@ -225,19 +270,10 @@ fn publish_attached(
         params![retrieved_utc, source_id],
     )
     .map_err(storage_error)?;
-    let bytes: i64 = tx
-        .query_row(
-            "SELECT page_count*page_size FROM pragma_page_count('main'),pragma_page_size('main')",
-            [],
-            |r| r.get(0),
-        )
-        .map_err(storage_error)?;
-    if u64::try_from(bytes).unwrap_or(u64::MAX) > limits::DATABASE_AND_WAL_BYTES {
-        return Err(EpgError::Capacity(LimitKind::Database));
-    }
-    if checks.headroom.is_some_and(|guard| !guard.active()) {
-        return Err(EpgError::DiskFull);
-    }
+    // Write the changes to the database or to its WAL now. Then the final check
+    // measures what the commit will leave behind, and can still undo all of it.
+    tx.cache_flush().map_err(storage_error)?;
+    within_budget()?;
     tx.commit().map_err(storage_error)
 }
 
@@ -537,6 +573,100 @@ mod tests {
         );
         assert_eq!(result, Err(EpgError::Cancelled));
         assert_eq!(fixture.rows(), before);
+    }
+
+    /// Publishes a prepared guide with 2,000 programmes under other limits.
+    fn publish_with(fixture: &Fixture, conn: &mut Connection, budget: &Budget) -> EpgError {
+        let titles: Vec<_> = (0..2000).map(|i| format!("Title {i}")).collect();
+        let entries: Vec<_> = titles
+            .iter()
+            .map(|title| ("a", 2, title.as_str(), "text"))
+            .collect();
+        let prepared = fixture.dir.join(format!("{}.part", uuid::Uuid::new_v4()));
+        let mut stage = create_stage(&prepared, "source", 2, Some(1)).unwrap();
+        import_xmltv(
+            &mut stage,
+            guide(&[("a", "A")], &entries).as_bytes(),
+            "source",
+            2,
+            2,
+            false,
+            &AtomicBool::new(false),
+        )
+        .unwrap();
+        drop(stage);
+        let checks = ImportChecks {
+            cancelled: &AtomicBool::new(false),
+            headroom: None,
+        };
+        let result = publish(conn, &prepared, "source", 2, 2, &checks, budget);
+        let _ = fs::remove_file(prepared);
+        result.unwrap_err()
+    }
+
+    #[test]
+    fn saving_a_guide_respects_the_limits_of_the_import() {
+        for journal_mode in ["delete", "wal"] {
+            let fixture = Fixture::new();
+            let first = guide(&[("a", "A")], &[("a", 1, "First", "text")]);
+            fixture.import(first.as_bytes(), 1).unwrap();
+            let before = fixture.rows();
+            let mut conn = fixture.store.connect().unwrap();
+            let mode: String = conn
+                .query_row(&format!("PRAGMA journal_mode={journal_mode}"), [], |r| {
+                    r.get(0)
+                })
+                .unwrap();
+            assert_eq!(mode, journal_mode);
+            conn.query_row("PRAGMA wal_autocheckpoint=0", [], |_| Ok(()))
+                .unwrap();
+            let database = fixture.store.database_path().to_str().unwrap().to_owned();
+            let used = database_and_wal_bytes(&database);
+
+            let late = Budget {
+                deadline: Instant::now(),
+                ..Budget::starting_now()
+            };
+            assert_eq!(
+                publish_with(&fixture, &mut conn, &late),
+                EpgError::Capacity(LimitKind::Duration)
+            );
+            // Too large before the change, and only because of the change.
+            for database_bytes in [used - 1, used + 50_000] {
+                let small = Budget {
+                    database_bytes,
+                    ..Budget::starting_now()
+                };
+                assert_eq!(
+                    publish_with(&fixture, &mut conn, &small),
+                    EpgError::Capacity(LimitKind::Database),
+                    "{journal_mode}"
+                );
+                assert_eq!(fixture.rows(), before);
+            }
+            // Bytes that only the WAL holds count as well.
+            if journal_mode == "wal" {
+                conn.execute_batch(
+                    "CREATE TABLE filler(x); INSERT INTO filler VALUES (zeroblob(1000000));
+                     DROP TABLE filler;",
+                )
+                .unwrap();
+                let main = fs::metadata(&database).unwrap().len();
+                let small = Budget {
+                    database_bytes: main + 500_000,
+                    ..Budget::starting_now()
+                };
+                assert_eq!(
+                    publish_with(&fixture, &mut conn, &small),
+                    EpgError::Capacity(LimitKind::Database)
+                );
+                assert_eq!(fixture.rows(), before);
+            }
+            let intact: String = conn
+                .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+                .unwrap();
+            assert_eq!(intact, "ok");
+        }
     }
 
     #[test]

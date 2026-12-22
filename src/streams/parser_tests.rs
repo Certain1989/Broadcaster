@@ -420,11 +420,28 @@ fn older_western_text_is_converted_line_by_line_with_a_notice() {
         .collect();
     assert_eq!(names, ["Fernürbar €", "Schön"]);
 
+    // Files with old Mac line ends, also mixed with others.
+    let mut bytes = "#EXTM3U\r#EXTINF:-1,Schön\rhttps://example.invalid/1\r"
+        .as_bytes()
+        .to_vec();
+    bytes.extend_from_slice(b"#EXTINF:-1,Fern\xfcrbar\rhttps://example.invalid/2\r\n");
+    bytes.extend_from_slice("#EXTINF:-1,Größe\nhttps://example.invalid/3".as_bytes());
+    let actual = parse_playlist(&bytes, None).unwrap();
+    assert!(actual.uses_legacy_encoding());
+    let names: Vec<_> = actual
+        .channels
+        .iter()
+        .map(|channel| channel.imported_name.as_str())
+        .collect();
+    assert_eq!(names, ["Schön", "Fernürbar", "Größe"]);
+
     let modern = parsed("#EXTM3U\n#EXTINF:-1,Schön\nhttps://example.invalid/2");
     assert!(!modern.uses_legacy_encoding());
     // UTF-16, binary data and bytes without a meaning stay refused.
     for binary in [
         &b"\xff\xfe#\0E\0X\0T\0"[..],
+        &b"\xff\xfehttps://example.invalid/1"[..],
+        &b"\xfe\xffhttps://example.invalid/1"[..],
         &b"\x1f\x8b\x08\0\0"[..],
         &b"#EXTINF:-1,\x81\nhttps://example.invalid/1"[..],
     ] {
@@ -443,7 +460,11 @@ fn headers_behind_a_link_become_the_two_supported_fields() {
          https://example.invalid/2|user-agent=Mozilla/5.0 (Test; A)\n\
          https://example.invalid/3|Cookie=fake\n\
          https://example.invalid/4?token=a|b=c\n\
-         https://example.invalid/5|Referer=file:///etc/passwd&User-Agent=A%0AB\n",
+         https://example.invalid/5|Referer=file:///etc/passwd&User-Agent=A%0AB\n\
+         https://example.invalid/6|X-Example=x&User-Agent=Test%7C1\n\
+         https://example.invalid/7|a&User-Agent=Test\n\
+         https://example.invalid/8|b?c=d&referer=e\n\
+         https://example.invalid/9|X-Example=%0D%0ACookie:a&Referer=https%3A%2F%2Fexample.invalid%2F%0D%0AX: b\n",
     );
     let fields: Vec<_> = actual
         .channels
@@ -468,6 +489,11 @@ fn headers_behind_a_link_become_the_two_supported_fields() {
             ("3", None, None),
             ("4?token=a|b=c", None, None),
             ("5", None, None),
+            ("6", Some("Test|1"), None),
+            // These lists are not made of options, so they are part of the address.
+            ("7|a&User-Agent=Test", None, None),
+            ("8|b?c=d&referer=e", None, None),
+            ("9", None, None),
         ]
     );
     assert!(has_warning(&actual, WarningKind::InvalidReferer));

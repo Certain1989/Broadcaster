@@ -833,7 +833,7 @@ async fn save_playlist_guide_choice(
             )
             .map_err(|error| match error {
                 BindingError::ApprovalRequired => {
-                    "Guide selection changed; close and reopen to review before applying"
+                    N_("Guide selection changed; close and reopen to review before applying")
                 }
                 _ => N_("Programme guide selection changed or unavailable"),
             })
@@ -1344,6 +1344,10 @@ fn confirm_recovery_copy_deletion(view: &TvStreamsView, copy: RecoveryCopy) {
                         Ok(()) => message(&view, &gettext("Recovery copy deleted")),
                         // It is already gone, which the list then shows.
                         Err(ServiceError::Storage(StorageError::NotFound)) => {}
+                        Err(ServiceError::Storage(StorageError::SnapshotMismatch)) => message(
+                            &view,
+                            &gettext("The recovery copy has changed and was not deleted"),
+                        ),
                         Err(error) => fail(&view, error),
                     }
                     show_recovery_copies(&view);

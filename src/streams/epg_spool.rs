@@ -158,10 +158,18 @@ impl AttemptSpool {
     }
 }
 
+/// SQLite may have used the spool file as a database.
+fn journal_path(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push("-journal");
+    PathBuf::from(name)
+}
+
 impl Drop for AttemptSpool {
     fn drop(&mut self) {
         // Both ordinary successful and failed refreshes leave no spool/lock.
         let _ = fs::remove_file(&self.path);
+        let _ = fs::remove_file(journal_path(&self.path));
         let _ = fs::remove_file(&self.lock_path);
     }
 }
@@ -349,6 +357,11 @@ where
         // Failure to remove the stage leaves the lock marker for a later pass.
         if unlink(&spool_path).is_ok() {
             stats.removed += 1;
+            // Its name is derived from the attempt that was just reclaimed.
+            let journal = journal_path(&spool_path);
+            if fs::symlink_metadata(&journal).is_ok_and(|m| m.file_type().is_file()) {
+                let _ = unlink(&journal);
+            }
             let _ = unlink(&lock_path);
         }
         drop(spool);

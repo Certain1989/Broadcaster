@@ -1989,11 +1989,13 @@ fn native_recovery_copies(width: i32, height: i32) {
             .join(format!("{prefix}{}.sqlite3", uuid::Uuid::new_v4()));
         let file = fs::File::create(&path).unwrap();
         file.set_len(1_500_000).unwrap();
+        file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))
+            .unwrap();
         file.set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
             .unwrap();
         path
     };
-    let newest = copy(".broadcaster-d1-damaged-", 1_800_000_000);
+    let newest = copy("broadcaster-damaged-", 1_800_000_000);
     let oldest = copy(".broadcaster-d1-recovery-", 1_700_000_000);
     let service = glib::MainContext::default()
         .block_on(StreamsService::with_storage(fixture.storage.clone()))

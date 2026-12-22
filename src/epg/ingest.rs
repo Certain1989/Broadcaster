@@ -311,6 +311,16 @@ fn import_xmltv_inner<R: BufRead>(
     result
 }
 
+/// The size on disk that the import limit applies to. An in-memory database has
+/// no path and no size.
+pub(super) fn database_and_wal_bytes(database: &str) -> u64 {
+    if database.is_empty() {
+        return 0;
+    }
+    let bytes = |path: &str| std::fs::metadata(path).map_or(0, |file| file.len());
+    bytes(database).saturating_add(bytes(&format!("{database}-wal")))
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "transactional importer carries a separately verified prior TEMP limit"
@@ -398,14 +408,8 @@ fn import_xmltv_scoped<R: BufRead>(
         if started.elapsed() >= limits::IMPORT_DEADLINE {
             return Err(EpgError::Capacity(LimitKind::Duration));
         }
-        if !database.is_empty() {
-            let db = std::fs::metadata(&database).map(|m| m.len()).unwrap_or(0);
-            let wal = std::fs::metadata(format!("{database}-wal"))
-                .map(|m| m.len())
-                .unwrap_or(0);
-            if db.saturating_add(wal) > limits::DATABASE_AND_WAL_BYTES {
-                return Err(EpgError::Capacity(LimitKind::Database));
-            }
+        if database_and_wal_bytes(&database) > limits::DATABASE_AND_WAL_BYTES {
+            return Err(EpgError::Capacity(LimitKind::Database));
         }
         Ok(())
     };
