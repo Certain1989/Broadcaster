@@ -276,12 +276,50 @@ fn publish_attached(
         params![retrieved_utc, source_id],
     )
     .map_err(storage_error)?;
+    move_free_pages(&tx, &within_budget)?;
     // Write the changes to the database or to its WAL now. Then the final check
     // knows what the commit will leave behind, and can still undo all of it. The
     // deadline ends here as well: a commit that has started is not interrupted.
     tx.cache_flush().map_err(storage_error)?;
     budget.check(&database, commit_growth(&tx, &database)?, checks)?;
     tx.commit().map_err(storage_error)
+}
+
+/// With full auto-vacuum, the commit moves pages from the end of the database into
+/// the free ones and writes all of them to the WAL. Doing the same work here lets
+/// the final check see it. The commit then has nothing left to move, and the
+/// setting of the database stays as it is.
+fn move_free_pages(
+    conn: &Connection,
+    within_budget: &impl Fn() -> Result<(), EpgError>,
+) -> Result<(), EpgError> {
+    const FULL: i64 = 1;
+    let auto_vacuum: i64 = conn
+        .query_row("PRAGMA main.auto_vacuum", [], |r| r.get(0))
+        .map_err(storage_error)?;
+    if auto_vacuum != FULL {
+        return Ok(());
+    }
+    let mut statement = conn
+        .prepare("PRAGMA main.incremental_vacuum")
+        .map_err(storage_error)?;
+    let mut moved = statement.query([]).map_err(storage_error)?;
+    let mut pages = 0_u32;
+    while moved.next().map_err(storage_error)?.is_some() {
+        pages = pages.wrapping_add(1);
+        if pages.is_multiple_of(4096) {
+            within_budget()?;
+        }
+    }
+    drop(moved);
+    drop(statement);
+    let free: i64 = conn
+        .query_row("PRAGMA main.freelist_count", [], |r| r.get(0))
+        .map_err(storage_error)?;
+    if free != 0 {
+        return Err(EpgError::Storage);
+    }
+    within_budget()
 }
 
 /// The most that the commit can add to the database and its WAL after all other
@@ -754,6 +792,88 @@ mod tests {
             let (saved, size) = publish_within(Some(limit));
             assert!(saved && size <= limit, "{journal_mode} {checkpoint}");
         }
+    }
+
+    /// With full auto-vacuum, a guide that becomes smaller moves many pages.
+    #[test]
+    fn a_saved_guide_respects_the_size_limit_with_auto_vacuum() {
+        let check = |auto_vacuum: i64, journal_mode: &str| {
+            let publish_within = |limit: Option<u64>| {
+                let fixture = Fixture::new();
+                let first = guide(&[("a", "A")], &[("a", 1, "First", "text")]);
+                fixture.import(first.as_bytes(), 1).unwrap();
+                let mut conn = fixture.store.connect().unwrap();
+                conn.execute_batch(&format!(
+                    "PRAGMA auto_vacuum={auto_vacuum}; VACUUM;
+                     PRAGMA secure_delete=OFF; PRAGMA wal_autocheckpoint=0;"
+                ))
+                .unwrap();
+                // The pages of the other source come last.
+                for (source, channel) in [("source", "a"), ("other", "x")] {
+                    conn.execute(
+                        "WITH RECURSIVE n(i) AS (SELECT 100 UNION ALL SELECT i+1 FROM n WHERE i<700)
+                         INSERT INTO epg_programmes
+                         SELECT ?1,?2,i*10,i*10+5,'Long '||i,NULL,printf('%.2048c','x') FROM n",
+                        [source, channel],
+                    )
+                    .unwrap();
+                }
+                conn.query_row(&format!("PRAGMA journal_mode={journal_mode}"), [], |_| {
+                    Ok(())
+                })
+                .unwrap();
+                let before = fixture.rows();
+                let database = fixture.store.database_path().to_str().unwrap().to_owned();
+                let size_before = database_and_wal_bytes(&database);
+                let mut budget = Budget::starting_now();
+                if let Some(limit) = limit {
+                    budget.database_bytes = limit;
+                }
+                let result = publish_with(&fixture, &mut conn, &budget);
+                let size = database_and_wal_bytes(&database);
+                if result.is_err() {
+                    assert_eq!(result, Err(EpgError::Capacity(LimitKind::Database)));
+                    assert_eq!(fixture.rows(), before);
+                }
+                let state: (i64, String) = conn
+                    .query_row(
+                        "SELECT (SELECT auto_vacuum FROM pragma_auto_vacuum('main')),
+                         (SELECT integrity_check FROM pragma_integrity_check)",
+                        [],
+                        |r| Ok((r.get(0)?, r.get(1)?)),
+                    )
+                    .unwrap();
+                assert_eq!(state, (auto_vacuum, "ok".to_owned()));
+                (result.is_ok(), size_before, size)
+            };
+            // A database without a WAL may be smaller afterwards, but the limit
+            // also applies to the size before.
+            let (saved, before, after) = publish_within(None);
+            assert!(saved);
+            let needed = before.max(after);
+            let mut outcomes = [0, 0];
+            for eighth in 0..=10 {
+                let limit = needed / 8 * eighth + 80_000;
+                let (saved, _, size) = publish_within(Some(limit));
+                assert!(
+                    !saved || size <= limit,
+                    "{auto_vacuum} {journal_mode}: {size} of {limit}"
+                );
+                outcomes[usize::from(saved)] += 1;
+            }
+            assert!(outcomes[0] > 0 && outcomes[1] > 0, "{outcomes:?}");
+        };
+        std::thread::scope(|scope| {
+            for (auto_vacuum, journal_mode) in [
+                (1, "wal"),
+                (1, "delete"),
+                (2, "wal"),
+                (2, "delete"),
+                (0, "wal"),
+            ] {
+                scope.spawn(move || check(auto_vacuum, journal_mode));
+            }
+        });
     }
 
     #[test]
