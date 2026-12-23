@@ -30,10 +30,9 @@ expected tag points to the reviewed source and that the attested workflow
 matches the version intended to install. Do not trust a passing attestation
 for a *different* commit/tag merely because the filename is similar.
 
-After future owner-controlled integration, the tag-only attestation job
-downloads the assembled two-architecture artifact, verifies its exact
-`SHA256SUMS`, and uses the pinned GitHub `actions/attest` action. It gates
-creation of the **draft** GitHub release; public publication remains a
+The tag-only attestation job downloads the assembled two-architecture
+artifact, verifies its exact `SHA256SUMS`, and uses the pinned GitHub
+`actions/attest` action. It gates creation of the **draft** GitHub release; public publication remains a
 separate owner action. PR candidates do not receive production attestations.
 
 An attestation verifies claims made by the GitHub Actions identity and

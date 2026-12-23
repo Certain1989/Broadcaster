@@ -26,7 +26,7 @@ the strong filesystem isolation assumption for app-private data.
 | Remote channel logos | Untrusted remote visual assets fetched on demand | Third-party tracking, image decoding and endpoint availability |
 | MediathekViewWeb and Zapp catalogues | Separate provider integration and playback choices | Untrusted provider metadata and stream URLs; catalogue availability outside app control |
 | mpv and optional external player/downloader | Playback is delegated to installed components | Media protocol handlers, subtitles, helper processes, user-configured players and host-level dependencies |
-| SQLite database export/import | Explicit user action, compatibility checks, private restore/recovery handling | A chosen export folder may have broader access; exports and old recovery copies retain historical secrets |
+| SQLite database export/import | Explicit user action, compatibility checks, private restore/recovery handling, no overwriting of unknown files, recovery copies deleted only after confirmation | A chosen export folder may have broader access; exports and old recovery copies retain historical secrets |
 | Flatpak bundles and dependencies | Pinned upstream source commits, locked Rust dependencies, release build validation and checksums | Build runner/upstream compromise, owner-account compromise, third-party runtime/media bugs and unsigned update distribution |
 
 ## Network/proxy boundaries
@@ -43,10 +43,11 @@ must be changed only after explicit compatibility and security analysis.
 ## Release trust and reporting
 
 GitHub Releases is the standalone Flatpak distribution path. The release
-workflow validates artifacts and SHA256SUMS. Future GitHub artifact provenance
-can bind a file digest to a repository/workflow/source ref, but does **not**
+workflow validates artifacts and SHA256SUMS. For version tags since v0.3.1 it
+also creates GitHub artifact attestations. They bind a file digest to a
+repository, workflow and source ref, but do **not**
 sign an OSTree remote, defend against a compromised maintainer control plane,
-or imply an automatic update channel. See [verification](release-verification.md).
+or provide an automatic update channel. See [verification](release-verification.md).
 Privately report suspected issues per [SECURITY.md](../SECURITY.md), without
 uploading sensitive playlist URLs or databases.
 

@@ -3,18 +3,19 @@
 
 # Technical overview and maintenance notes
 
-This is a **v0.2.5 architecture overview** for the public Broadcaster application, not a support commitment or a claim of exhaustive testing. Older release notes and checklists describe their respective historical versions.
+This is an architecture overview, current as of v0.3.8, for the public Broadcaster application, not a support commitment or a claim of exhaustive testing. Older release notes and checklists describe their respective historical versions.
 
 ## Components and behaviour
 
-- `src/mediathek/` integrates MediathekViewWeb search, filtering, pagination, programme metadata and playback-quality choices. Upstream catalogue and API changes can affect results.
-- `src/live/` and `src/zapp.rs` provide broadcaster livestream listings, programme progress, descriptions and user-selected channel visibility/order. The Live data source remains separate from IPTV XMLTV guides.
-- `src/streams/` implements **My Channels**: local and HTTP(S) M3U sources, manual playlist refresh, source-scoped catalogue reconciliation, per-channel metadata overrides, logos, search/facets, and SQLite-backed persistence. Suspicious shrinkage and local-file reauthorization use explicit user flows; ordinary failed refreshes must not erase last-good channels.
+- `src/mediathek/` integrates MediathekViewWeb search, filtering, pagination, programme metadata and playback-quality choices. The preferred quality for the play button is a setting. Upstream catalogue and API changes can affect results.
+- `src/live/` and `src/zapp.rs` provide broadcaster livestream listings, programme progress, descriptions and user-selected channel visibility/order. Programme information is requested again when a programme ends. The Live data source remains separate from IPTV XMLTV guides.
+- `src/streams/` implements **My Channels**: local and HTTP(S) M3U sources, manual and optional scheduled playlist refresh, per-source consent for private LAN addresses, source-scoped catalogue reconciliation, per-channel metadata overrides, logos, search/facets, and SQLite-backed persistence. Suspicious shrinkage and local-file reauthorization use explicit user flows; ordinary failed refreshes must not erase last-good channels. Identical duplicate entries keep their stored channel on refresh. `src/streams/backup.rs` exports and restores the complete database, replaces a database that cannot be opened, continues or ends an interrupted restore without overwriting an unknown file, and lists or deletes recovery copies; see [storage operations](epg-sqlite-storage.md).
 - `src/epg/` handles explicitly configured local/HTTP(S) XMLTV guides, bounded import and cache, the optional automatic per-guide refresh scheduler, shared default and playlist-specific selection, deterministic matching, manual aliases and now/next queries. New guide dialogs preselect automatic refresh (24-hour age threshold, configurable 6–168 hours); the scheduler checks due, enabled sources while the app is running. M3U-advertised guide URLs are not automatically followed and adding a guide alone does not select it for playlists.
+- A guide import first builds a private temporary database (`src/epg/staged.rs`) and then changes the application database in one short transaction. The import has limits for time, size and free disk space. A plain XMLTV document type header is accepted but never loaded, programmes of undeclared channels are skipped, and times without a time zone are refused.
 - Exact channel IDs and certain corroborated identity variants can match automatically; names yield suggestions that must be confirmed. Manual mapping and regional overrides remain available. Failure or absence of guide data must not block ordinary IPTV or Mediathek playback.
 - `src/keyboard.rs` and `src/keyboard/` supply an optional, on-demand remote-operated text keyboard, with launchers integrated across multiple editable contexts; see [OSK verification](../tests/osk/README.md).
 - `src/window.rs`, `src/application.rs`, `src/preferences/`, `src/streams/view.rs` and `data/resources/broadcaster.css` handle GTK4/libadwaita views, directional focus and overlay navigation.
-- `src/mpv.rs` and `data/broadcaster-mpv-{input.conf,remote.lua}` manage playback and remote controls. Imported IPTV User-Agent/Referer hints apply only to managed IPTV playback, not to Live, Mediathek or an external player.
+- `src/mpv.rs` and `data/broadcaster-mpv-{input.conf,remote.lua}` manage playback and remote controls. Imported IPTV User-Agent/Referer hints, including those written behind a stream address, apply only to managed IPTV playback, not to Live, Mediathek or an external player. A bare `--` in the custom mpv arguments is refused, because it would disable the remote-control options.
 
 ## Build, validation and packaging
 
