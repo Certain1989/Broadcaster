@@ -606,12 +606,12 @@ fn parse_xml_stream<R: BufRead>(
                 state.end(tag.name().as_ref(), source_id)?;
             }
             Event::Text(text) => {
-                // Reader 0.42 validates UTF-8 before constructing this event;
+                // The reader validates UTF-8 before constructing this event;
                 // general references are handled independently below.
                 state.add_text(text.as_ref())?;
             }
             Event::CData(text) => {
-                // Reader 0.42 validates UTF-8 before constructing this event;
+                // The reader validates UTF-8 before constructing this event;
                 // general references are handled independently below.
                 state.add_text(text.as_ref())?;
             }
@@ -1100,12 +1100,12 @@ where
                 )?;
             }
             Event::Text(text) => {
-                // Reader 0.42 validates UTF-8 before constructing this event;
+                // The reader validates UTF-8 before constructing this event;
                 // general references are handled independently below.
                 state.add_text(text.as_ref())?;
             }
             Event::CData(text) => {
-                // Reader 0.42 validates UTF-8 before constructing this event;
+                // The reader validates UTF-8 before constructing this event;
                 // general references are handled independently below.
                 state.add_text(text.as_ref())?;
             }
@@ -1168,7 +1168,7 @@ mod formatted_xmltv_regression {
     use std::{fmt::Write as _, io::Cursor, sync::atomic::AtomicBool};
 
     #[test]
-    fn quick_xml_042_escaped_identity_cdata_and_reference_compatibility() {
+    fn quick_xml_escaped_identity_cdata_and_reference_compatibility() {
         let xml = "<?xml version='1.0' encoding='UTF-8'?>\
                    <tv><channel id='id&amp;\twest'><display-name>A&amp;B</display-name></channel>\
                    <programme channel='id&amp;\twest' start='20300101000000 +0000'\
@@ -1200,7 +1200,7 @@ mod formatted_xmltv_regression {
     }
 
     #[test]
-    fn quick_xml_042_rejects_non_utf8_and_declared_legacy_encoding() {
+    fn quick_xml_rejects_non_utf8_and_declared_legacy_encoding() {
         let valid = b"<tv><channel id='c'><display-name>C</display-name></channel>\
                       <programme channel='c' start='20300101000000 +0000'\
                       stop='20300101010000 +0000'><title>OK</title></programme></tv>";

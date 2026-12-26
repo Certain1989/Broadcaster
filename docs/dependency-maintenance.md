@@ -47,7 +47,9 @@ Flatpak CI and release use the same Fedora image and signed stable package
 closure. The shared construction workflow verifies the immutable OSTree
 2026.7 release, signed tag, archive and signed Fedora source RPM. It also
 verifies the immutable Flatpak 1.18.6 release identity and matching archive
-from the signed Fedora source RPM. Native RPM construction uses the Fedora
+from the signed Fedora source RPM. The OSTree recipe is requested as the exact
+reviewed Fedora build, so a newer build in the updates repository does not
+replace it before a review. Native RPM construction uses the Fedora
 recipes with a pinned upstream OSTree archive-validation backport and a
 small, opt-in CI HTTP policy in both clients. These are temporary host-tool
 changes, not application dependencies or a general downstream fork. See
