@@ -3,7 +3,7 @@
 
 # Technical overview and maintenance notes
 
-This is an architecture overview, current as of v0.3.8, for the public Broadcaster application, not a support commitment or a claim of exhaustive testing. Older release notes and checklists describe their respective historical versions.
+This is an architecture overview, current as of v0.3.9, for the public Broadcaster application, not a support commitment or a claim of exhaustive testing. Older release notes and checklists describe their respective historical versions.
 
 ## Components and behaviour
 
