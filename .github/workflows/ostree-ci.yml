@@ -228,7 +228,9 @@ jobs:
           for repo in fedora-source updates-source; do
             source_args+=("--setopt=$repo.skip_if_unavailable=0" "--setopt=$repo.pkg_gpgcheck=1" "--setopt=$repo.sslverify=1" "--setopt=$repo.timeout=30")
           done
-          timeout --kill-after=10s 150s dnf5 "${source_args[@]}" download --srpm --destdir=. ostree
+          # The reviewed recipe is the exact build of the fixed Fedora release.
+          # A newer build in updates must not replace it without a review.
+          timeout --kill-after=10s 150s dnf5 "${source_args[@]}" download --srpm --destdir=. ostree-2026.4-1.fc45
           shopt -s nullglob
           rpms=(ostree-*.src.rpm)
           test "${#rpms[@]}" -eq 1
