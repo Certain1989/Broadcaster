@@ -66,7 +66,7 @@ Diese Änderungen betreffen die Build-Umgebung, nicht die installierte Anwendung
 | `zlib-rs` | 0.6.9 | 0.6.10 |
 | `zruntime` | 0.2.4 | 0.2.5 |
 
-Zusätzlich kamen `zocket` 0.2.2 sowie jeweils eine zweite Version von `windows-link` und `windows-sys` (beide 0.101.0) ins Lockfile. `rustc_version`, `semver` und das ältere `core-foundation` 0.9.4 wurden entfernt.
+Zusätzlich kamen `zocket` 0.2.2 sowie jeweils eine zusätzliche Version von `windows-link` und `windows-sys` (beide 0.101.0) ins Lockfile. `rustc_version`, `semver` und das ältere `core-foundation` 0.9.4 wurden entfernt.
 
 ## Aktualisierung
 
